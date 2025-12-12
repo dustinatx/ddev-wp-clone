@@ -82,6 +82,7 @@ fi
 
 DEST_PATH=""
 DEST_NAME=""
+PARENT_DIR=""
 
 if [ "$#" -eq 0 ]; then
   # Interactive mode
@@ -116,10 +117,11 @@ if [ "$#" -eq 0 ]; then
 
   case "$LOCATION_CHOICE" in
     1)
-      DEST_PATH="$(dirname "$SRC_DIR")/$DEST_NAME"
+      PARENT_DIR="$(dirname "$SRC_DIR")"
+      DEST_PATH="$PARENT_DIR/$DEST_NAME"
       ;;
     2)
-      read -p "Enter full path for new project: " CUSTOM_PATH
+      read -p "Enter parent directory path: " CUSTOM_PATH
       if [[ "$CUSTOM_PATH" =~ ^[Qq](uit)?$ ]]; then
         echo "Aborted."
         exit 0
@@ -129,9 +131,8 @@ if [ "$#" -eq 0 ]; then
         exit 1
       fi
       # Expand tilde
-      CUSTOM_PATH="${CUSTOM_PATH/#\~/$HOME}"
-      DEST_PATH="$CUSTOM_PATH"
-      DEST_NAME=$(basename "$DEST_PATH")
+      PARENT_DIR="${CUSTOM_PATH/#\~/$HOME}"
+      DEST_PATH="$PARENT_DIR/$DEST_NAME"
       ;;
     *)
       echo "Error: Invalid choice. Please enter 1 or 2." >&2
@@ -220,11 +221,13 @@ while [ "$VALIDATION_PASSED" = false ]; do
       DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
       DEST_NAME=$(basename "$DEST_PATH")
     else
-      # Treat as name only - use original parent directory logic
+      # Treat as name only - use the parent directory that was set earlier
       DEST_NAME="$NEW_INPUT"
-      # Determine parent directory based on original input mode
-      if [ "$#" -eq 0 ] || [[ "${1:-}" != */* ]]; then
-        # Interactive or name-only mode: use same parent as source
+      if [ -n "$PARENT_DIR" ]; then
+        # Interactive mode: use the parent directory from user's choice
+        DEST_PATH="$PARENT_DIR/$DEST_NAME"
+      elif [ "$#" -eq 0 ] || [[ "${1:-}" != */* ]]; then
+        # Fallback: use same parent as source
         DEST_PATH="$(dirname "$SRC_DIR")/$DEST_NAME"
       else
         # Path mode: use the parent directory from original input

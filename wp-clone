@@ -266,10 +266,11 @@ echo ""
 echo "==> Checking source project status..."
 
 # Check if project is running using ddev list
-PROJECT_STATUS=$(ddev list 2>/dev/null | grep -w "$SRC_PROJECT" | awk '{print $3}' || echo "unknown")
+# Extract status from column 3 (using │ as separator), strip ANSI color codes, and trim whitespace
+PROJECT_STATUS=$(ddev list 2>/dev/null | grep -w "$SRC_PROJECT" | awk -F'│' '{print $3}' | sed 's/\x1b\[[0-9;]*m//g' | xargs || echo "unknown")
 
-if [ "$PROJECT_STATUS" = "running" ]; then
-  echo "==> Source project is running."
+if [ "$PROJECT_STATUS" = "OK" ]; then
+  echo "==> Source project is already running."
 elif [ "$PROJECT_STATUS" = "stopped" ] || [ "$PROJECT_STATUS" = "paused" ]; then
   echo "==> Source project is stopped. Starting it now..."
   (cd "$SRC_DIR" && ddev start)

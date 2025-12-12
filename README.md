@@ -4,7 +4,7 @@ A DDEV custom command for cloning WordPress projects with database and automatic
 
 ## wp-clone - DDEV Custom Command
 
-A DDEV global host command that clones the current WordPress project to a new location.
+A DDEV global host command that clones a WordPress project to a new location (either the current project or a named source project).
 
 **Installation:**
 ```bash
@@ -17,7 +17,7 @@ ln -s /path/to/this/repo/wp-clone ~/.ddev/commands/host/wp-clone
 
 **Usage:**
 
-Three modes are available:
+Four modes are available:
 
 1. **Interactive Mode** - Prompts for project name and location:
    ```bash
@@ -34,6 +34,13 @@ Three modes are available:
    ddev wp-clone ~/dev/sites/new-project
    ddev wp-clone ../sibling-project
    ```
+
+4. **Two-Argument Mode (run from any directory)** - Provide source DDEV project name and destination:
+   ```bash
+   ddev wp-clone source-project new-project
+   ddev wp-clone source-project ~/dev/sites/new-project
+   ```
+   - If the destination has no `/`, it is created as a sibling of the source project directory.
 
 **Help:**
 ```bash
@@ -58,6 +65,7 @@ The script also:
 
 - [DDEV](https://ddev.readthedocs.io/) installed and available in PATH
 - WordPress project with WP-CLI enabled (standard in DDEV WordPress projects)
+- `python3` available for parsing `ddev list --json-output`
 
 ## How It Works
 
@@ -79,6 +87,7 @@ The script also:
 - Source project is automatically started if not running
 - Confirmation prompt shown before cloning proceeds
 - Interactive retry loop if destination exists or name conflicts with existing projects
+- Two-argument mode ignores the current working directory and fails fast on invalid source/destination
 
 ## License
 

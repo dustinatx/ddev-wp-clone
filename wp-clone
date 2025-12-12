@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
 ## Description: Clone current WordPress DDEV project to a new location
-## Usage: wp-clone [destination]
-## Example: "ddev wp-clone new-project" or "ddev wp-clone ~/dev/sites/new-project"
+## Usage: wp-clone [destination] | wp-clone <source_project> <destination>
+## Example: "ddev wp-clone new-project" or "ddev wp-clone ~/dev/sites/new-project" or "ddev wp-clone source-project new-project"
 
 set -euo pipefail
 
@@ -16,11 +16,13 @@ Clone current WordPress DDEV project to a new location
 
 Usage:
   ddev wp-clone [destination]
+  ddev wp-clone <source_project> <destination>
 
 Examples:
   ddev wp-clone                           # Interactive mode
   ddev wp-clone new-project               # Create in same parent directory
   ddev wp-clone ~/dev/sites/new-project   # Create at specific path
+  ddev wp-clone old-project new-project   # Run from any directory using project names
 
 The script will:
   1. Export database from current project
@@ -37,41 +39,114 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   show_help
 fi
 
-# --------------------------------------------------------
-# Validate DDEV Environment
-# --------------------------------------------------------
-
-if [ -z "${DDEV_PROJECT:-}" ]; then
-  echo "Error: This command must be run from within a DDEV project directory." >&2
-  echo "Usage: cd your-project && ddev wp-clone [destination]" >&2
-  exit 1
-fi
-
-if [ -z "${DDEV_APPROOT:-}" ]; then
-  echo "Error: DDEV_APPROOT environment variable not set." >&2
-  exit 1
-fi
-
-# Ensure ddev is available
+# Ensure ddev and python3 are available
 if ! command -v ddev >/dev/null 2>&1; then
   echo "Error: 'ddev' command not found." >&2
   exit 1
 fi
 
-SRC_PROJECT="$DDEV_PROJECT"
-SRC_DIR="$DDEV_APPROOT"
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "Error: 'python3' is required for JSON parsing." >&2
+  exit 1
+fi
+
+# --------------------------------------------------------
+# Determine Mode and Load DDEV Projects
+# --------------------------------------------------------
+
+MODE=""
+DEST_ARG=""
+
+if [ "$#" -eq 2 ]; then
+  MODE="two-arg"
+  SRC_PROJECT="$1"
+  DEST_ARG="$2"
+elif [ "$#" -eq 0 ] || [ "$#" -eq 1 ]; then
+  MODE="current-project"
+else
+  echo "Error: Too many arguments." >&2
+  echo "Usage: ddev wp-clone [destination]" >&2
+  echo "       ddev wp-clone <source_project> <destination>" >&2
+  exit 1
+fi
+
+DDEV_LIST_JSON=$(ddev list --json-output 2>/dev/null || true)
+if ! echo "$DDEV_LIST_JSON" | python3 - <<'PY' >/dev/null 2>&1
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    assert isinstance(data, dict)
+except Exception:
+    sys.exit(1)
+PY
+then
+  echo "Error: Unable to parse 'ddev list --json-output'." >&2
+  exit 1
+fi
+
+get_project_field() {
+  local name="$1"
+  local field="$2"
+  echo "$DDEV_LIST_JSON" | python3 - "$name" "$field" <<'PY'
+import json, sys
+name = sys.argv[1]
+field = sys.argv[2]
+data = json.load(sys.stdin)
+for project in data.get("projects", []):
+    if project.get("name") == name:
+        value = project.get(field, "")
+        if value is None:
+            value = ""
+        print(value)
+        sys.exit(0)
+print("")
+PY
+}
+
+project_exists() {
+  local name="$1"
+  local approot
+  approot=$(get_project_field "$name" "approot")
+  [ -n "$approot" ]
+}
+
+if [ "$MODE" = "current-project" ]; then
+  if [ -z "${DDEV_PROJECT:-}" ]; then
+    echo "Error: This mode must be run from within a DDEV project directory." >&2
+    echo "Usage: cd your-project && ddev wp-clone [destination]" >&2
+    exit 1
+  fi
+
+  if [ -z "${DDEV_APPROOT:-}" ]; then
+    echo "Error: DDEV_APPROOT environment variable not set." >&2
+    exit 1
+  fi
+
+  SRC_PROJECT="$DDEV_PROJECT"
+  SRC_DIR="$DDEV_APPROOT"
+else
+  SRC_DIR=$(get_project_field "$SRC_PROJECT" "approot")
+  if [ -z "$SRC_DIR" ]; then
+    echo "Error: DDEV project '$SRC_PROJECT' not found." >&2
+    exit 1
+  fi
+  if [ ! -d "$SRC_DIR" ]; then
+    echo "Error: Source project directory not found at $SRC_DIR" >&2
+    exit 1
+  fi
+fi
 
 # Validate source is a WordPress project (check config.yaml type)
-echo "Checking if current project is WordPress..."
+echo "Checking if source project is WordPress..."
 SRC_CONFIG="$SRC_DIR/.ddev/config.yaml"
 if [ ! -f "$SRC_CONFIG" ]; then
-  echo "Error: .ddev/config.yaml not found in current project." >&2
+  echo "Error: .ddev/config.yaml not found in source project." >&2
   exit 1
 fi
 
 PROJECT_TYPE=$(awk '/^type:/{print $2; exit}' "$SRC_CONFIG")
 if [[ "$PROJECT_TYPE" != wordpress* ]]; then
-  echo "Error: Current DDEV project is not WordPress (type: $PROJECT_TYPE)." >&2
+  echo "Error: Source DDEV project is not WordPress (type: $PROJECT_TYPE)." >&2
   echo "This command only works with WordPress projects." >&2
   exit 1
 fi
@@ -84,81 +159,110 @@ DEST_PATH=""
 DEST_NAME=""
 PARENT_DIR=""
 
-if [ "$#" -eq 0 ]; then
-  # Interactive mode
-  echo ""
-  echo "=== Interactive Mode ==="
-  echo "(Enter 'q' at any prompt to quit)"
-  echo ""
-
-  # Ask for project name
-  read -p "Enter new project name: " DEST_NAME
-  if [[ "$DEST_NAME" =~ ^[Qq](uit)?$ ]]; then
-    echo "Aborted."
-    exit 0
+if [ "$MODE" = "two-arg" ]; then
+  # Two-arg mode: usable from any directory, source project by name
+  if [[ "$DEST_ARG" == /* ]] || [[ "$DEST_ARG" == ~* ]] || [[ "$DEST_ARG" == */* ]]; then
+    DEST_PATH="${DEST_ARG/#\~/$HOME}"
+    DEST_NAME=$(basename "$DEST_PATH")
+  else
+    PARENT_DIR="$(dirname "$SRC_DIR")"
+    DEST_NAME="$DEST_ARG"
+    DEST_PATH="$PARENT_DIR/$DEST_NAME"
   fi
-  if [ -z "$DEST_NAME" ]; then
-    echo "Error: Project name cannot be empty." >&2
+  DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
+
+  if [ -e "$DEST_PATH" ]; then
+    echo "Error: Destination path already exists: $DEST_PATH" >&2
     exit 1
   fi
 
-  # Ask for location
-  echo ""
-  echo "Where should the new project be created?"
-  echo "  1) Same parent directory as current project ($(dirname "$SRC_DIR"))"
-  echo "  2) Custom path"
-  echo ""
-  read -p "Choose option (1 or 2, or 'q' to quit): " LOCATION_CHOICE
-
-  if [[ "$LOCATION_CHOICE" =~ ^[Qq](uit)?$ ]]; then
-    echo "Aborted."
-    exit 0
+  if [ "$DEST_NAME" = "$SRC_PROJECT" ]; then
+    echo "Error: New project name ('$DEST_NAME') matches source DDEV project name ('$SRC_PROJECT')." >&2
+    exit 1
   fi
 
-  case "$LOCATION_CHOICE" in
-    1)
-      PARENT_DIR="$(dirname "$SRC_DIR")"
-      DEST_PATH="$PARENT_DIR/$DEST_NAME"
-      ;;
-    2)
-      read -p "Enter parent directory path: " CUSTOM_PATH
-      if [[ "$CUSTOM_PATH" =~ ^[Qq](uit)?$ ]]; then
-        echo "Aborted."
-        exit 0
-      fi
-      if [ -z "$CUSTOM_PATH" ]; then
-        echo "Error: Path cannot be empty." >&2
-        exit 1
-      fi
-      # Expand tilde
-      PARENT_DIR="${CUSTOM_PATH/#\~/$HOME}"
-      DEST_PATH="$PARENT_DIR/$DEST_NAME"
-      ;;
-    *)
-      echo "Error: Invalid choice. Please enter 1 or 2." >&2
-      exit 1
-      ;;
-  esac
-
-elif [ "$#" -eq 1 ]; then
-  # Single argument provided
-  ARG="$1"
-
-  # Check if it's an absolute path or contains /
-  if [[ "$ARG" == /* ]] || [[ "$ARG" == ~* ]] || [[ "$ARG" == */* ]]; then
-    # Treat as full path
-    DEST_PATH="${ARG/#\~/$HOME}"
-    DEST_NAME=$(basename "$DEST_PATH")
-  else
-    # Treat as name only - create in same parent directory
-    DEST_NAME="$ARG"
-    DEST_PATH="$(dirname "$SRC_DIR")/$DEST_NAME"
+  if project_exists "$DEST_NAME"; then
+    echo "Error: A DDEV project named '$DEST_NAME' already exists (DDEV project names must be globally unique)." >&2
+    exit 1
   fi
 
 else
-  echo "Error: Too many arguments." >&2
-  echo "Usage: ddev wp-clone [destination]" >&2
-  exit 1
+  if [ "$#" -eq 0 ]; then
+    # Interactive mode
+    echo ""
+    echo "=== Interactive Mode ==="
+    echo "(Enter 'q' at any prompt to quit)"
+    echo ""
+
+    # Ask for project name
+    read -p "Enter new project name: " DEST_NAME
+    if [[ "$DEST_NAME" =~ ^[Qq](uit)?$ ]]; then
+      echo "Aborted."
+      exit 0
+    fi
+    if [ -z "$DEST_NAME" ]; then
+      echo "Error: Project name cannot be empty." >&2
+      exit 1
+    fi
+
+    # Ask for location
+    echo ""
+    echo "Where should the new project be created?"
+    echo "  1) Same parent directory as current project ($(dirname "$SRC_DIR"))"
+    echo "  2) Custom path"
+    echo ""
+    read -p "Choose option (1 or 2, or 'q' to quit): " LOCATION_CHOICE
+
+    if [[ "$LOCATION_CHOICE" =~ ^[Qq](uit)?$ ]]; then
+      echo "Aborted."
+      exit 0
+    fi
+
+    case "$LOCATION_CHOICE" in
+      1)
+        PARENT_DIR="$(dirname "$SRC_DIR")"
+        DEST_PATH="$PARENT_DIR/$DEST_NAME"
+        ;;
+      2)
+        read -p "Enter parent directory path: " CUSTOM_PATH
+        if [[ "$CUSTOM_PATH" =~ ^[Qq](uit)?$ ]]; then
+          echo "Aborted."
+          exit 0
+        fi
+        if [ -z "$CUSTOM_PATH" ]; then
+          echo "Error: Path cannot be empty." >&2
+          exit 1
+        fi
+        # Expand tilde
+        PARENT_DIR="${CUSTOM_PATH/#\~/$HOME}"
+        DEST_PATH="$PARENT_DIR/$DEST_NAME"
+        ;;
+      *)
+        echo "Error: Invalid choice. Please enter 1 or 2." >&2
+        exit 1
+        ;;
+    esac
+
+  elif [ "$#" -eq 1 ]; then
+    # Single argument provided
+    ARG="$1"
+
+    # Check if it's an absolute path or contains /
+    if [[ "$ARG" == /* ]] || [[ "$ARG" == ~* ]] || [[ "$ARG" == */* ]]; then
+      # Treat as full path
+      DEST_PATH="${ARG/#\~/$HOME}"
+      DEST_NAME=$(basename "$DEST_PATH")
+    else
+      # Treat as name only - create in same parent directory
+      DEST_NAME="$ARG"
+      DEST_PATH="$(dirname "$SRC_DIR")/$DEST_NAME"
+    fi
+
+  else
+    echo "Error: Too many arguments." >&2
+    echo "Usage: ddev wp-clone [destination]" >&2
+    exit 1
+  fi
 fi
 
 # Convert to absolute path
@@ -168,77 +272,79 @@ DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
 # Validate Destination (with retry loop)
 # --------------------------------------------------------
 
-VALIDATION_PASSED=false
-RETRY_COUNT=0
+if [ "$MODE" != "two-arg" ]; then
+  VALIDATION_PASSED=false
+  RETRY_COUNT=0
 
-while [ "$VALIDATION_PASSED" = false ]; do
-  VALIDATION_ERROR=""
+  while [ "$VALIDATION_PASSED" = false ]; do
+    VALIDATION_ERROR=""
 
-  # Check if destination path already exists
-  if [ -e "$DEST_PATH" ]; then
-    VALIDATION_ERROR="Destination path already exists: $DEST_PATH"
+    # Check if destination path already exists
+    if [ -e "$DEST_PATH" ]; then
+      VALIDATION_ERROR="Destination path already exists: $DEST_PATH"
 
-  # Prevent duplicate DDEV project names (check against source)
-  elif [ "$DEST_NAME" = "$SRC_PROJECT" ]; then
-    VALIDATION_ERROR="New project name ('$DEST_NAME') matches current DDEV project name ('$SRC_PROJECT')"
+    # Prevent duplicate DDEV project names (check against source)
+    elif [ "$DEST_NAME" = "$SRC_PROJECT" ]; then
+      VALIDATION_ERROR="New project name ('$DEST_NAME') matches current DDEV project name ('$SRC_PROJECT')"
 
-  # Check if a DDEV project with this name already exists globally
-  elif ddev list 2>/dev/null | grep -qw "$DEST_NAME"; then
-    VALIDATION_ERROR="A DDEV project named '$DEST_NAME' already exists (DDEV project names must be globally unique)"
+    # Check if a DDEV project with this name already exists globally
+    elif project_exists "$DEST_NAME"; then
+      VALIDATION_ERROR="A DDEV project named '$DEST_NAME' already exists (DDEV project names must be globally unique)"
 
-  else
-    # All validations passed
-    VALIDATION_PASSED=true
-  fi
-
-  # If validation failed, ask for a new name
-  if [ "$VALIDATION_PASSED" = false ]; then
-    echo ""
-    echo "⚠️  $VALIDATION_ERROR"
-    echo ""
-
-    # Offer to abort after first attempt
-    if [ $RETRY_COUNT -gt 0 ]; then
-      read -p "Enter a new project name (or 'q' to quit): " NEW_INPUT
-      if [[ "$NEW_INPUT" =~ ^[Qq]$ ]]; then
-        echo "Aborted."
-        exit 0
-      fi
     else
-      read -p "Enter a new project name: " NEW_INPUT
+      # All validations passed
+      VALIDATION_PASSED=true
     fi
 
-    if [ -z "$NEW_INPUT" ]; then
-      echo "Error: Project name cannot be empty." >&2
-      continue
-    fi
+    # If validation failed, ask for a new name
+    if [ "$VALIDATION_PASSED" = false ]; then
+      echo ""
+      echo "⚠️  $VALIDATION_ERROR"
+      echo ""
 
-    # Update destination name and path
-    # Check if input is a path or just a name
-    if [[ "$NEW_INPUT" == /* ]] || [[ "$NEW_INPUT" == ~* ]] || [[ "$NEW_INPUT" == */* ]]; then
-      # Treat as full path
-      DEST_PATH="${NEW_INPUT/#\~/$HOME}"
-      DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
-      DEST_NAME=$(basename "$DEST_PATH")
-    else
-      # Treat as name only - use the parent directory that was set earlier
-      DEST_NAME="$NEW_INPUT"
-      if [ -n "$PARENT_DIR" ]; then
-        # Interactive mode: use the parent directory from user's choice
-        DEST_PATH="$PARENT_DIR/$DEST_NAME"
-      elif [ "$#" -eq 0 ] || [[ "${1:-}" != */* ]]; then
-        # Fallback: use same parent as source
-        DEST_PATH="$(dirname "$SRC_DIR")/$DEST_NAME"
+      # Offer to abort after first attempt
+      if [ $RETRY_COUNT -gt 0 ]; then
+        read -p "Enter a new project name (or 'q' to quit): " NEW_INPUT
+        if [[ "$NEW_INPUT" =~ ^[Qq]$ ]]; then
+          echo "Aborted."
+          exit 0
+        fi
       else
-        # Path mode: use the parent directory from original input
-        DEST_PATH="$(dirname "$DEST_PATH")/$DEST_NAME"
+        read -p "Enter a new project name: " NEW_INPUT
       fi
-      DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
-    fi
 
-    RETRY_COUNT=$((RETRY_COUNT + 1))
-  fi
-done
+      if [ -z "$NEW_INPUT" ]; then
+        echo "Error: Project name cannot be empty." >&2
+        continue
+      fi
+
+      # Update destination name and path
+      # Check if input is a path or just a name
+      if [[ "$NEW_INPUT" == /* ]] || [[ "$NEW_INPUT" == ~* ]] || [[ "$NEW_INPUT" == */* ]]; then
+        # Treat as full path
+        DEST_PATH="${NEW_INPUT/#\~/$HOME}"
+        DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
+        DEST_NAME=$(basename "$DEST_PATH")
+      else
+        # Treat as name only - use the parent directory that was set earlier
+        DEST_NAME="$NEW_INPUT"
+        if [ -n "$PARENT_DIR" ]; then
+          # Interactive mode: use the parent directory from user's choice
+          DEST_PATH="$PARENT_DIR/$DEST_NAME"
+        elif [ "$#" -eq 0 ] || [[ "${1:-}" != */* ]]; then
+          # Fallback: use same parent as source
+          DEST_PATH="$(dirname "$SRC_DIR")/$DEST_NAME"
+        else
+          # Path mode: use the parent directory from original input
+          DEST_PATH="$(dirname "$DEST_PATH")/$DEST_NAME"
+        fi
+        DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
+      fi
+
+      RETRY_COUNT=$((RETRY_COUNT + 1))
+    fi
+  done
+fi
 
 # --------------------------------------------------------
 # Calculate URLs for search-replace

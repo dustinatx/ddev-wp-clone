@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "$#" -ne 2 ]; then
+  echo "Usage: $(basename "$0") <existing_project_dir> <new_project_dir>" >&2
+  echo "Example: $(basename "$0") project1 project2" >&2
+  exit 1
+fi
+
+# Ensure ddev is available
+if ! command -v ddev >/dev/null 2>&1; then
+  echo "Error: 'ddev' command not found. Please install ddev or add it to your PATH." >&2
+  exit 1
+fi
+
+SRC="$1"
+DEST="$2"
+
+# Normalize to relative paths if not absolute
+if [[ "$SRC" != /* ]]; then
+  SRC="./$SRC"
+fi
+if [[ "$DEST" != /* ]]; then
+  DEST="./$DEST"
+fi
+
+# Basic checks
+if [ ! -d "$SRC" ]; then
+  echo "Error: Source directory '$SRC' does not exist." >&2
+  exit 1
+fi
+
+if [ -d "$DEST" ]; then
+  echo "Error: Destination directory '$DEST' already exists." >&2
+  exit 1
+fi
+
+if [ ! -d "$SRC/.ddev" ]; then
+  echo "Error: '$SRC' does not look like a DDEV project (missing .ddev directory)." >&2
+  exit 1
+fi
+
+# Resolve absolute path to source
+SRC_ABS=$(readlink -f "$SRC")
+
+# Get old project name from config.yaml
+CONFIG_FILE="$SRC_ABS/.ddev/config.yaml"
+if [ ! -f "$CONFIG_FILE" ]; then
+  echo "Error: Could not find $CONFIG_FILE" >&2
+  exit 1
+fi
+
+OLD_NAME=$(awk '/^name:/{print $2; exit}' "$CONFIG_FILE")
+if [ -z "${OLD_NAME:-}" ]; then
+  echo "Error: Could not read 'name:' from $CONFIG_FILE" >&2
+  exit 1
+fi
+
+NEW_NAME=$(basename "$DEST")
+
+# Prevent duplicate DDEV project names
+if [ "$NEW_NAME" = "$OLD_NAME" ]; then
+  echo "Error: New project directory name ('$NEW_NAME') matches existing DDEV project name ('$OLD_NAME')." >&2
+  echo "Please choose a different <new_project_dir> so DDEV gets a unique project name." >&2
+  exit 1
+fi
+
+OLD_URL_HTTPS="https://${OLD_NAME}.ddev.site"
+NEW_URL_HTTPS="https://${NEW_NAME}.ddev.site"
+OLD_URL_HTTP="http://${OLD_NAME}.ddev.site"
+NEW_URL_HTTP="http://${NEW_NAME}.ddev.site"
+
+echo "Cloning DDEV project (FILES + DB via ddev-temp):"
+echo "  Source dir : $SRC_ABS"
+echo "  Dest dir   : $DEST"
+echo "  Old name   : $OLD_NAME"
+echo "  New name   : $NEW_NAME"
+echo "  Old URLs   : $OLD_URL_HTTPS  and  $OLD_URL_HTTP"
+echo "  New URLs   : $NEW_URL_HTTPS  and  $NEW_URL_HTTP"
+echo
+
+# --------------------------------------------------------
+# 1) Export DB to ddev-temp inside the SOURCE project
+# --------------------------------------------------------
+SRC_TEMP_DIR="$SRC_ABS/ddev-temp"
+DUMP_FILENAME="${NEW_NAME}_clone_db.sql.gz"
+SRC_DUMP_PATH="$SRC_TEMP_DIR/$DUMP_FILENAME"
+
+echo "==> Exporting database from '$OLD_NAME' to:"
+echo "    $SRC_DUMP_PATH"
+mkdir -p "$SRC_TEMP_DIR"
+
+(
+  cd "$SRC_ABS"
+  ddev export-db --file="ddev-temp/$DUMP_FILENAME"
+)
+
+if [ ! -f "$SRC_DUMP_PATH" ]; then
+  echo "Error: Expected DB dump not found at $SRC_DUMP_PATH" >&2
+  exit 1
+fi
+
+# --------------------------------------------------------
+# 2) Copy all files (including ddev-temp) to DEST
+# --------------------------------------------------------
+echo "==> Copying files to '$DEST'..."
+mkdir -p "$DEST"
+cp -a "$SRC_ABS"/. "$DEST"/
+
+# --------------------------------------------------------
+# 3) Update DDEV config name in DEST
+# --------------------------------------------------------
+DEST_CONFIG="$DEST/.ddev/config.yaml"
+if [ ! -f "$DEST_CONFIG" ]; then
+  echo "Error: Destination config.yaml not found at $DEST_CONFIG" >&2
+  exit 1
+fi
+
+echo "==> Updating DDEV project name in $DEST_CONFIG..."
+sed -i.bak "s/^name: .*/name: $NEW_NAME/" "$DEST_CONFIG"
+
+# Ensure DDEV will allow a fresh import
+echo "==> Clearing imported-database marker..."
+rm -f "$DEST/.ddev/.imported-database"
+
+# --------------------------------------------------------
+# 4) Ensure ddev-temp + dump exist in DEST
+# --------------------------------------------------------
+DEST_TEMP_DIR="$DEST/ddev-temp"
+DEST_DUMP_PATH="$DEST_TEMP_DIR/$DUMP_FILENAME"
+
+if [ ! -f "$DEST_DUMP_PATH" ]; then
+  echo "==> DB dump not found in destination, copying from source..."
+  mkdir -p "$DEST_TEMP_DIR"
+  cp "$SRC_DUMP_PATH" "$DEST_TEMP_DIR/"
+fi
+
+# --------------------------------------------------------
+# 5) Start new project and import DB + search-replace
+# --------------------------------------------------------
+echo "==> Starting new DDEV project '$NEW_NAME'..."
+(
+  cd "$DEST"
+  ddev start
+
+  echo "==> Importing database into '$NEW_NAME' from ddev-temp/$DUMP_FILENAME ..."
+  ddev import-db --file="ddev-temp/$DUMP_FILENAME"
+
+  echo "==> Running wp search-replace (HTTPS)..."
+  echo "    $OLD_URL_HTTPS  ->  $NEW_URL_HTTPS"
+  ddev wp search-replace "$OLD_URL_HTTPS" "$NEW_URL_HTTPS" \
+    --all-tables --precise --recurse-objects --skip-columns=guid
+
+  echo "==> Running wp search-replace (HTTP)..."
+  echo "    $OLD_URL_HTTP   ->  $NEW_URL_HTTP"
+  ddev wp search-replace "$OLD_URL_HTTP" "$NEW_URL_HTTP" \
+    --all-tables --precise --recurse-objects --skip-columns=guid
+)
+
+# --------------------------------------------------------
+# 6) Clean up ddev-temp in both projects
+# --------------------------------------------------------
+echo "==> Cleaning up ddev-temp directories in source and destination..."
+rm -rf "$SRC_ABS/ddev-temp" "$DEST_TEMP_DIR"
+
+echo
+echo "✅ Done!"
+echo "New DDEV project '$NEW_NAME' cloned from '$OLD_NAME'."
+echo "Directory: $DEST"
+echo "Next steps: cd $DEST && ddev launch"

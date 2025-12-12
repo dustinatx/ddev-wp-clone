@@ -1,26 +1,10 @@
-# DDEV WordPress Clone Scripts
+# DDEV WordPress Clone
 
-Two utilities for cloning DDEV WordPress projects with database and automatic URL replacement.
+A DDEV custom command for cloning WordPress projects with database and automatic URL replacement.
 
-## Scripts
+## wp-clone - DDEV Custom Command
 
-### 1. `clone-wp` - Standalone Script
-
-A standalone bash script that clones from one DDEV project directory to another.
-
-**Usage:**
-```bash
-./clone-wp <existing_project_dir> <new_project_dir>
-```
-
-**Example:**
-```bash
-./clone-wp ~/sites/project1 ~/sites/project2
-```
-
-### 2. `wp-clone` - DDEV Custom Command
-
-A DDEV global host command that clones the current project.
+A DDEV global host command that clones the current WordPress project to a new location.
 
 **Installation:**
 ```bash
@@ -58,17 +42,17 @@ ddev wp-clone --help
 
 ## What Gets Cloned
 
-Both scripts clone:
+The script clones:
 - ✅ All project files
 - ✅ Database (via export/import)
 - ✅ DDEV configuration
 - ✅ WordPress uploads, themes, plugins
 
-Both scripts also:
-- ✅ Update DDEV project name
-- ✅ Replace URLs (both HTTP and HTTPS)
-- ✅ Clean up temporary files
-- ✅ Leave source project unchanged
+The script also:
+- ✅ Updates DDEV project name
+- ✅ Replaces URLs (both HTTP and HTTPS)
+- ✅ Cleans up temporary files
+- ✅ Leaves source project unchanged
 
 ## Requirements
 
@@ -90,9 +74,11 @@ Both scripts also:
 
 - Destination must not already exist (prevents accidental overwrites)
 - New project name must differ from source (prevents DDEV conflicts)
+- New project name must be globally unique across all DDEV projects
 - GUID columns are skipped during search-replace (WordPress best practice)
-- Source project is automatically started if not running (wp-clone only)
+- Source project is automatically started if not running
 - Confirmation prompt shown before cloning proceeds
+- Interactive retry loop if destination exists or name conflicts with existing projects
 
 ## License
 

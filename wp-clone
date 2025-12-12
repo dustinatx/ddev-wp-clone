@@ -1,0 +1,378 @@
+#!/usr/bin/env bash
+
+## Description: Clone current WordPress DDEV project to a new location
+## Usage: wp-clone [destination]
+## Example: "ddev wp-clone new-project" or "ddev wp-clone ~/dev/sites/new-project"
+
+set -euo pipefail
+
+# --------------------------------------------------------
+# Helper Functions
+# --------------------------------------------------------
+
+show_help() {
+  cat <<EOF
+Clone current WordPress DDEV project to a new location
+
+Usage:
+  ddev wp-clone [destination]
+
+Examples:
+  ddev wp-clone                           # Interactive mode
+  ddev wp-clone new-project               # Create in same parent directory
+  ddev wp-clone ~/dev/sites/new-project   # Create at specific path
+
+The script will:
+  1. Export database from current project
+  2. Copy all files to new location
+  3. Update DDEV configuration
+  4. Import database and update URLs
+  5. Clean up temporary files
+EOF
+  exit 0
+}
+
+# Parse help flag
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  show_help
+fi
+
+# --------------------------------------------------------
+# Validate DDEV Environment
+# --------------------------------------------------------
+
+if [ -z "${DDEV_PROJECT:-}" ]; then
+  echo "Error: This command must be run from within a DDEV project directory." >&2
+  echo "Usage: cd your-project && ddev wp-clone [destination]" >&2
+  exit 1
+fi
+
+if [ -z "${DDEV_APPROOT:-}" ]; then
+  echo "Error: DDEV_APPROOT environment variable not set." >&2
+  exit 1
+fi
+
+# Ensure ddev is available
+if ! command -v ddev >/dev/null 2>&1; then
+  echo "Error: 'ddev' command not found." >&2
+  exit 1
+fi
+
+SRC_PROJECT="$DDEV_PROJECT"
+SRC_DIR="$DDEV_APPROOT"
+
+# Validate source is a WordPress project (check for wp-cli)
+echo "Checking if current project is WordPress..."
+if ! ddev wp --info >/dev/null 2>&1; then
+  echo "Error: Current DDEV project does not appear to be WordPress (wp-cli not available)." >&2
+  exit 1
+fi
+
+# --------------------------------------------------------
+# Determine Destination Path
+# --------------------------------------------------------
+
+DEST_PATH=""
+DEST_NAME=""
+
+if [ "$#" -eq 0 ]; then
+  # Interactive mode
+  echo ""
+  echo "=== Interactive Mode ==="
+  echo ""
+
+  # Ask for project name
+  read -p "Enter new project name: " DEST_NAME
+  if [ -z "$DEST_NAME" ]; then
+    echo "Error: Project name cannot be empty." >&2
+    exit 1
+  fi
+
+  # Ask for location
+  echo ""
+  echo "Where should the new project be created?"
+  echo "  1) Same parent directory as current project ($(dirname "$SRC_DIR"))"
+  echo "  2) Custom path"
+  echo ""
+  read -p "Choose option (1 or 2): " LOCATION_CHOICE
+
+  case "$LOCATION_CHOICE" in
+    1)
+      DEST_PATH="$(dirname "$SRC_DIR")/$DEST_NAME"
+      ;;
+    2)
+      read -p "Enter full path for new project: " CUSTOM_PATH
+      if [ -z "$CUSTOM_PATH" ]; then
+        echo "Error: Path cannot be empty." >&2
+        exit 1
+      fi
+      # Expand tilde
+      CUSTOM_PATH="${CUSTOM_PATH/#\~/$HOME}"
+      DEST_PATH="$CUSTOM_PATH"
+      DEST_NAME=$(basename "$DEST_PATH")
+      ;;
+    *)
+      echo "Error: Invalid choice. Please enter 1 or 2." >&2
+      exit 1
+      ;;
+  esac
+
+elif [ "$#" -eq 1 ]; then
+  # Single argument provided
+  ARG="$1"
+
+  # Check if it's an absolute path or contains /
+  if [[ "$ARG" == /* ]] || [[ "$ARG" == ~* ]] || [[ "$ARG" == */* ]]; then
+    # Treat as full path
+    DEST_PATH="${ARG/#\~/$HOME}"
+    DEST_NAME=$(basename "$DEST_PATH")
+  else
+    # Treat as name only - create in same parent directory
+    DEST_NAME="$ARG"
+    DEST_PATH="$(dirname "$SRC_DIR")/$DEST_NAME"
+  fi
+
+else
+  echo "Error: Too many arguments." >&2
+  echo "Usage: ddev wp-clone [destination]" >&2
+  exit 1
+fi
+
+# Convert to absolute path
+DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
+
+# --------------------------------------------------------
+# Validate Destination (with retry loop)
+# --------------------------------------------------------
+
+VALIDATION_PASSED=false
+RETRY_COUNT=0
+
+while [ "$VALIDATION_PASSED" = false ]; do
+  VALIDATION_ERROR=""
+
+  # Check if destination path already exists
+  if [ -e "$DEST_PATH" ]; then
+    VALIDATION_ERROR="Destination path already exists: $DEST_PATH"
+
+  # Prevent duplicate DDEV project names (check against source)
+  elif [ "$DEST_NAME" = "$SRC_PROJECT" ]; then
+    VALIDATION_ERROR="New project name ('$DEST_NAME') matches current DDEV project name ('$SRC_PROJECT')"
+
+  # Check if a DDEV project with this name already exists globally
+  elif ddev list 2>/dev/null | grep -qw "$DEST_NAME"; then
+    VALIDATION_ERROR="A DDEV project named '$DEST_NAME' already exists (DDEV project names must be globally unique)"
+
+  else
+    # All validations passed
+    VALIDATION_PASSED=true
+  fi
+
+  # If validation failed, ask for a new name
+  if [ "$VALIDATION_PASSED" = false ]; then
+    echo ""
+    echo "⚠️  $VALIDATION_ERROR"
+    echo ""
+
+    # Offer to abort after first attempt
+    if [ $RETRY_COUNT -gt 0 ]; then
+      read -p "Enter a new project name (or 'q' to quit): " NEW_INPUT
+      if [[ "$NEW_INPUT" =~ ^[Qq]$ ]]; then
+        echo "Aborted."
+        exit 0
+      fi
+    else
+      read -p "Enter a new project name: " NEW_INPUT
+    fi
+
+    if [ -z "$NEW_INPUT" ]; then
+      echo "Error: Project name cannot be empty." >&2
+      continue
+    fi
+
+    # Update destination name and path
+    # Check if input is a path or just a name
+    if [[ "$NEW_INPUT" == /* ]] || [[ "$NEW_INPUT" == ~* ]] || [[ "$NEW_INPUT" == */* ]]; then
+      # Treat as full path
+      DEST_PATH="${NEW_INPUT/#\~/$HOME}"
+      DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
+      DEST_NAME=$(basename "$DEST_PATH")
+    else
+      # Treat as name only - use original parent directory logic
+      DEST_NAME="$NEW_INPUT"
+      # Determine parent directory based on original input mode
+      if [ "$#" -eq 0 ] || [[ "${1:-}" != */* ]]; then
+        # Interactive or name-only mode: use same parent as source
+        DEST_PATH="$(dirname "$SRC_DIR")/$DEST_NAME"
+      else
+        # Path mode: use the parent directory from original input
+        DEST_PATH="$(dirname "$DEST_PATH")/$DEST_NAME"
+      fi
+      DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
+    fi
+
+    RETRY_COUNT=$((RETRY_COUNT + 1))
+  fi
+done
+
+# --------------------------------------------------------
+# Calculate URLs for search-replace
+# --------------------------------------------------------
+
+OLD_URL_HTTPS="https://${SRC_PROJECT}.ddev.site"
+NEW_URL_HTTPS="https://${DEST_NAME}.ddev.site"
+OLD_URL_HTTP="http://${SRC_PROJECT}.ddev.site"
+NEW_URL_HTTP="http://${DEST_NAME}.ddev.site"
+
+# --------------------------------------------------------
+# Show Confirmation Summary
+# --------------------------------------------------------
+
+echo ""
+echo "========================================="
+echo "DDEV WordPress Clone Summary"
+echo "========================================="
+echo "Source Project:  $SRC_PROJECT"
+echo "Source Path:     $SRC_DIR"
+echo "Dest Project:    $DEST_NAME"
+echo "Dest Path:       $DEST_PATH"
+echo ""
+echo "URL Changes:"
+echo "  $OLD_URL_HTTPS  →  $NEW_URL_HTTPS"
+echo "  $OLD_URL_HTTP   →  $NEW_URL_HTTP"
+echo "========================================="
+echo ""
+
+read -p "Proceed with cloning? (y/n): " CONFIRM
+if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
+  echo "Aborted."
+  exit 0
+fi
+
+echo ""
+
+# --------------------------------------------------------
+# Ensure Source Project is Running
+# --------------------------------------------------------
+
+echo "==> Checking source project status..."
+
+# Check if project is running using ddev list
+PROJECT_STATUS=$(ddev list 2>/dev/null | grep -w "$SRC_PROJECT" | awk '{print $3}' || echo "unknown")
+
+if [ "$PROJECT_STATUS" = "running" ]; then
+  echo "==> Source project is running."
+elif [ "$PROJECT_STATUS" = "stopped" ] || [ "$PROJECT_STATUS" = "paused" ]; then
+  echo "==> Source project is stopped. Starting it now..."
+  (cd "$SRC_DIR" && ddev start)
+else
+  # Project status unknown or not in list, try to start it
+  echo "==> Starting source project..."
+  (cd "$SRC_DIR" && ddev start)
+fi
+
+# --------------------------------------------------------
+# Export Database to ddev-temp
+# --------------------------------------------------------
+
+SRC_TEMP_DIR="$SRC_DIR/ddev-temp"
+DUMP_FILENAME="${DEST_NAME}_clone_db.sql.gz"
+SRC_DUMP_PATH="$SRC_TEMP_DIR/$DUMP_FILENAME"
+
+echo "==> Exporting database from '$SRC_PROJECT'..."
+mkdir -p "$SRC_TEMP_DIR"
+
+(
+  cd "$SRC_DIR"
+  ddev export-db --file="ddev-temp/$DUMP_FILENAME"
+)
+
+if [ ! -f "$SRC_DUMP_PATH" ]; then
+  echo "Error: Database dump not found at $SRC_DUMP_PATH" >&2
+  exit 1
+fi
+
+# --------------------------------------------------------
+# Copy Files to Destination
+# --------------------------------------------------------
+
+echo "==> Copying files to '$DEST_PATH'..."
+mkdir -p "$DEST_PATH"
+cp -a "$SRC_DIR"/. "$DEST_PATH"/
+
+# --------------------------------------------------------
+# Update DDEV Configuration
+# --------------------------------------------------------
+
+DEST_CONFIG="$DEST_PATH/.ddev/config.yaml"
+if [ ! -f "$DEST_CONFIG" ]; then
+  echo "Error: Destination config.yaml not found at $DEST_CONFIG" >&2
+  exit 1
+fi
+
+echo "==> Updating DDEV project name in config.yaml..."
+sed -i.bak "s/^name: .*/name: $DEST_NAME/" "$DEST_CONFIG"
+
+# Clear imported-database marker to allow fresh import
+echo "==> Clearing imported-database marker..."
+rm -f "$DEST_PATH/.ddev/.imported-database"
+
+# --------------------------------------------------------
+# Verify ddev-temp exists in destination
+# --------------------------------------------------------
+
+DEST_TEMP_DIR="$DEST_PATH/ddev-temp"
+DEST_DUMP_PATH="$DEST_TEMP_DIR/$DUMP_FILENAME"
+
+if [ ! -f "$DEST_DUMP_PATH" ]; then
+  echo "==> DB dump not found in destination, copying from source..."
+  mkdir -p "$DEST_TEMP_DIR"
+  cp "$SRC_DUMP_PATH" "$DEST_TEMP_DIR/"
+fi
+
+# --------------------------------------------------------
+# Start New Project and Import Database
+# --------------------------------------------------------
+
+echo "==> Starting new DDEV project '$DEST_NAME'..."
+(
+  cd "$DEST_PATH"
+  ddev start
+
+  echo "==> Importing database into '$DEST_NAME'..."
+  ddev import-db --file="ddev-temp/$DUMP_FILENAME"
+
+  echo "==> Running wp search-replace (HTTPS)..."
+  echo "    $OLD_URL_HTTPS  →  $NEW_URL_HTTPS"
+  ddev wp search-replace "$OLD_URL_HTTPS" "$NEW_URL_HTTPS" \
+    --all-tables --precise --recurse-objects --skip-columns=guid
+
+  echo "==> Running wp search-replace (HTTP)..."
+  echo "    $OLD_URL_HTTP   →  $NEW_URL_HTTP"
+  ddev wp search-replace "$OLD_URL_HTTP" "$NEW_URL_HTTP" \
+    --all-tables --precise --recurse-objects --skip-columns=guid
+)
+
+# --------------------------------------------------------
+# Clean Up ddev-temp Directories
+# --------------------------------------------------------
+
+echo "==> Cleaning up temporary files..."
+rm -rf "$SRC_TEMP_DIR" "$DEST_TEMP_DIR"
+
+# --------------------------------------------------------
+# Success!
+# --------------------------------------------------------
+
+echo ""
+echo "========================================="
+echo "✅ Clone Complete!"
+echo "========================================="
+echo "New project: $DEST_NAME"
+echo "Location:    $DEST_PATH"
+echo ""
+echo "Next steps:"
+echo "  cd $DEST_PATH"
+echo "  ddev launch"
+echo "========================================="
+echo ""

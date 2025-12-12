@@ -1,1 +1,12 @@
 CLAUDE.local.md
+
+# Backup files created by scripts
+*.bak
+
+# Temporary database dumps
+ddev-temp/
+*.sql
+*.sql.gz
+
+# Test directories
+test-*/

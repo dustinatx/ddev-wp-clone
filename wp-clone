@@ -87,10 +87,15 @@ if [ "$#" -eq 0 ]; then
   # Interactive mode
   echo ""
   echo "=== Interactive Mode ==="
+  echo "(Enter 'q' at any prompt to quit)"
   echo ""
 
   # Ask for project name
   read -p "Enter new project name: " DEST_NAME
+  if [[ "$DEST_NAME" =~ ^[Qq](uit)?$ ]]; then
+    echo "Aborted."
+    exit 0
+  fi
   if [ -z "$DEST_NAME" ]; then
     echo "Error: Project name cannot be empty." >&2
     exit 1
@@ -102,7 +107,12 @@ if [ "$#" -eq 0 ]; then
   echo "  1) Same parent directory as current project ($(dirname "$SRC_DIR"))"
   echo "  2) Custom path"
   echo ""
-  read -p "Choose option (1 or 2): " LOCATION_CHOICE
+  read -p "Choose option (1 or 2, or 'q' to quit): " LOCATION_CHOICE
+
+  if [[ "$LOCATION_CHOICE" =~ ^[Qq](uit)?$ ]]; then
+    echo "Aborted."
+    exit 0
+  fi
 
   case "$LOCATION_CHOICE" in
     1)
@@ -110,6 +120,10 @@ if [ "$#" -eq 0 ]; then
       ;;
     2)
       read -p "Enter full path for new project: " CUSTOM_PATH
+      if [[ "$CUSTOM_PATH" =~ ^[Qq](uit)?$ ]]; then
+        echo "Aborted."
+        exit 0
+      fi
       if [ -z "$CUSTOM_PATH" ]; then
         echo "Error: Path cannot be empty." >&2
         exit 1

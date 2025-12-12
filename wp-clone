@@ -292,7 +292,7 @@ mkdir -p "$SRC_TEMP_DIR"
 
 (
   cd "$SRC_DIR"
-  ddev export-db --file="ddev-temp/$DUMP_FILENAME"
+  ddev export-db --file="ddev-temp/$DUMP_FILENAME" >/dev/null
 )
 
 if [ ! -f "$SRC_DUMP_PATH" ]; then
@@ -348,17 +348,17 @@ echo "==> Starting new DDEV project '$DEST_NAME'..."
   ddev start
 
   echo "==> Importing database into '$DEST_NAME'..."
-  ddev import-db --file="ddev-temp/$DUMP_FILENAME"
+  ddev import-db --file="ddev-temp/$DUMP_FILENAME" >/dev/null
 
   echo "==> Running wp search-replace (HTTPS)..."
   echo "    $OLD_URL_HTTPS  →  $NEW_URL_HTTPS"
   ddev wp search-replace "$OLD_URL_HTTPS" "$NEW_URL_HTTPS" \
-    --all-tables --precise --recurse-objects --skip-columns=guid
+    --all-tables --precise --recurse-objects --skip-columns=guid >/dev/null
 
   echo "==> Running wp search-replace (HTTP)..."
   echo "    $OLD_URL_HTTP   →  $NEW_URL_HTTP"
   ddev wp search-replace "$OLD_URL_HTTP" "$NEW_URL_HTTP" \
-    --all-tables --precise --recurse-objects --skip-columns=guid
+    --all-tables --precise --recurse-objects --skip-columns=guid >/dev/null
 )
 
 # --------------------------------------------------------

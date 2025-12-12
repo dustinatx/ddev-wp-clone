@@ -61,10 +61,18 @@ fi
 SRC_PROJECT="$DDEV_PROJECT"
 SRC_DIR="$DDEV_APPROOT"
 
-# Validate source is a WordPress project (check for wp-cli)
+# Validate source is a WordPress project (check config.yaml type)
 echo "Checking if current project is WordPress..."
-if ! ddev wp --info >/dev/null 2>&1; then
-  echo "Error: Current DDEV project does not appear to be WordPress (wp-cli not available)." >&2
+SRC_CONFIG="$SRC_DIR/.ddev/config.yaml"
+if [ ! -f "$SRC_CONFIG" ]; then
+  echo "Error: .ddev/config.yaml not found in current project." >&2
+  exit 1
+fi
+
+PROJECT_TYPE=$(awk '/^type:/{print $2; exit}' "$SRC_CONFIG")
+if [[ "$PROJECT_TYPE" != wordpress* ]]; then
+  echo "Error: Current DDEV project is not WordPress (type: $PROJECT_TYPE)." >&2
+  echo "This command only works with WordPress projects." >&2
   exit 1
 fi
 

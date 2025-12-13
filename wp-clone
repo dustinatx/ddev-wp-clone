@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+#ddev-description: Clone a WordPress project to a new location (files + DB + URL replace)
+#ddev-usage: ddev wp-clone [destination] | ddev wp-clone <source_project> <destination>
+#ddev-project-required: false
 
 ## Description: Clone current WordPress DDEV project to a new location
 ## Usage: wp-clone [destination] | wp-clone <source_project> <destination>

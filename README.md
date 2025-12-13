@@ -1,4 +1,4 @@
-# DDEV WordPress Clone
+# wp-clone: WordPress Clone Utility for DDEV
 
 A DDEV custom command for cloning WordPress projects with database and automatic URL replacement.
 

@@ -346,6 +346,29 @@ if [ "$MODE" != "two-arg" ]; then
 fi
 
 # --------------------------------------------------------
+# Create/Validate Parent Directory
+# --------------------------------------------------------
+
+echo "==> Validating parent directory..."
+PARENT_DIR=$(dirname "$DEST_PATH")
+
+# Create parent directory if it doesn't exist
+if [ ! -d "$PARENT_DIR" ]; then
+    echo "Parent directory doesn't exist. Creating: $PARENT_DIR"
+    if ! mkdir -p "$PARENT_DIR" 2>/dev/null; then
+        echo "Error: Unable to create parent directory: $PARENT_DIR" >&2
+        echo "Check permissions or create it manually with: mkdir -p \"$PARENT_DIR\"" >&2
+        exit 1
+    fi
+fi
+
+# Verify parent directory is writable
+if [ ! -w "$PARENT_DIR" ]; then
+    echo "Error: Parent directory is not writable: $PARENT_DIR" >&2
+    exit 1
+fi
+
+# --------------------------------------------------------
 # Calculate URLs for search-replace
 # --------------------------------------------------------
 

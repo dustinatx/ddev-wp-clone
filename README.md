@@ -65,7 +65,7 @@ The script also:
 
 - [DDEV](https://ddev.readthedocs.io/) installed and available in PATH
 - WordPress project with WP-CLI enabled (standard in DDEV WordPress projects)
-- `python3` (preferred) or `jq` available for parsing `ddev list --json-output`
+- `jq` (required) for parsing `ddev list --json-output`
 
 ## How It Works
 

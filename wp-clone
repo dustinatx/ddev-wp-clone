@@ -444,6 +444,7 @@ fi
 
 echo "==> Updating DDEV project name in config.yaml..."
 sed -i.bak "s/^name: .*/name: $DEST_NAME/" "$DEST_CONFIG"
+rm -f "$DEST_CONFIG.bak"
 
 # Clear imported-database marker to allow fresh import
 echo "==> Clearing imported-database marker..."

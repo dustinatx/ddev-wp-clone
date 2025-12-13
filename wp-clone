@@ -40,14 +40,20 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   show_help
 fi
 
-# Ensure ddev and python3 are available
+# Ensure ddev is available
 if ! command -v ddev >/dev/null 2>&1; then
   echo "Error: 'ddev' command not found." >&2
   exit 1
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "Error: 'python3' is required for JSON parsing." >&2
+# Choose a JSON parser (python3 preferred, jq fallback)
+JSON_PARSER=""
+if command -v python3 >/dev/null 2>&1; then
+  JSON_PARSER="python"
+elif command -v jq >/dev/null 2>&1; then
+  JSON_PARSER="jq"
+else
+  echo "Error: Need either 'python3' or 'jq' available to parse 'ddev list --json-output'." >&2
   exit 1
 fi
 
@@ -72,7 +78,13 @@ else
 fi
 
 DDEV_LIST_JSON=$(ddev list --json-output 2>/dev/null || true)
-if ! echo "$DDEV_LIST_JSON" | python3 - <<'PY' >/dev/null 2>&1
+if [ -z "$DDEV_LIST_JSON" ]; then
+  echo "Error: 'ddev list --json-output' returned no data." >&2
+  exit 1
+fi
+
+if [ "$JSON_PARSER" = "python" ]; then
+  if ! echo "$DDEV_LIST_JSON" | python3 - <<'PY' >/dev/null 2>&1
 import json, sys
 try:
     data = json.load(sys.stdin)
@@ -80,15 +92,22 @@ try:
 except Exception:
     sys.exit(1)
 PY
-then
-  echo "Error: Unable to parse 'ddev list --json-output'." >&2
-  exit 1
+  then
+    echo "Error: Unable to parse 'ddev list --json-output'." >&2
+    exit 1
+  fi
+else
+  if ! echo "$DDEV_LIST_JSON" | jq empty >/dev/null 2>&1; then
+    echo "Error: Unable to parse 'ddev list --json-output'." >&2
+    exit 1
+  fi
 fi
 
 get_project_field() {
   local name="$1"
   local field="$2"
-  echo "$DDEV_LIST_JSON" | python3 - "$name" "$field" <<'PY'
+  if [ "$JSON_PARSER" = "python" ]; then
+    echo "$DDEV_LIST_JSON" | python3 - "$name" "$field" <<'PY'
 import json, sys
 name = sys.argv[1]
 field = sys.argv[2]
@@ -102,6 +121,10 @@ for project in data.get("projects", []):
         sys.exit(0)
 print("")
 PY
+  else
+    echo "$DDEV_LIST_JSON" | jq -r --arg name "$name" --arg field "$field" \
+      '.projects[] | select(.name==$name) | .[$field] // empty' | head -n 1
+  fi
 }
 
 project_exists() {

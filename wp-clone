@@ -51,6 +51,18 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 1
 fi
 
+# Cross-platform path canonicalization (macOS/Linux compatible)
+canonicalize_path() {
+  local path="$1"
+  if command -v realpath >/dev/null 2>&1; then
+    realpath "$path" 2>/dev/null || echo "$path"
+  elif command -v readlink >/dev/null 2>&1; then
+    readlink -f "$path" 2>/dev/null || echo "$path"
+  else
+    echo "$path"
+  fi
+}
+
 # --------------------------------------------------------
 # Determine Mode and Load DDEV Projects
 # --------------------------------------------------------
@@ -156,7 +168,7 @@ if [ "$MODE" = "two-arg" ]; then
     DEST_NAME="$DEST_ARG"
     DEST_PATH="$PARENT_DIR/$DEST_NAME"
   fi
-  DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
+  DEST_PATH=$(canonicalize_path "$DEST_PATH")
 
   if [ -e "$DEST_PATH" ]; then
     echo "Error: Destination path already exists: $DEST_PATH" >&2
@@ -253,7 +265,7 @@ else
 fi
 
 # Convert to absolute path
-DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
+DEST_PATH=$(canonicalize_path "$DEST_PATH")
 
 # --------------------------------------------------------
 # Validate Destination (with retry loop)
@@ -310,7 +322,7 @@ if [ "$MODE" != "two-arg" ]; then
       if [[ "$NEW_INPUT" == /* ]] || [[ "$NEW_INPUT" == ~* ]] || [[ "$NEW_INPUT" == */* ]]; then
         # Treat as full path
         DEST_PATH="${NEW_INPUT/#\~/$HOME}"
-        DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
+        DEST_PATH=$(canonicalize_path "$DEST_PATH")
         DEST_NAME=$(basename "$DEST_PATH")
       else
         # Treat as name only - use the parent directory that was set earlier
@@ -325,7 +337,7 @@ if [ "$MODE" != "two-arg" ]; then
           # Path mode: use the parent directory from original input
           DEST_PATH="$(dirname "$DEST_PATH")/$DEST_NAME"
         fi
-        DEST_PATH=$(readlink -f "$DEST_PATH" 2>/dev/null || echo "$DEST_PATH")
+        DEST_PATH=$(canonicalize_path "$DEST_PATH")
       fi
 
       RETRY_COUNT=$((RETRY_COUNT + 1))

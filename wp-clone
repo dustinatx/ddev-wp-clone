@@ -404,6 +404,18 @@ else
 fi
 
 # --------------------------------------------------------
+# Verify wp-cli is Available
+# --------------------------------------------------------
+
+echo "==> Verifying wp-cli is available..."
+if ! (cd "$SRC_DIR" && ddev wp core is-installed >/dev/null 2>&1); then
+  echo "Error: wp-cli is not available or WordPress is not properly installed in source project." >&2
+  echo "       This script requires wp-cli for database operations and URL replacement." >&2
+  echo "       Please ensure wp-cli is enabled in your DDEV project." >&2
+  exit 1
+fi
+
+# --------------------------------------------------------
 # Export Database to ddev-temp
 # --------------------------------------------------------
 

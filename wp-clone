@@ -2,6 +2,8 @@
 #ddev-description: Clone a WordPress project to a new location (files + DB + URL replace)
 #ddev-usage: ddev wp-clone [destination] | ddev wp-clone <source_project> <destination>
 #ddev-no-project-required: true
+#ddev-project-required: false
+#ddev-global-command: true
 
 ## Description: Clone current WordPress DDEV project to a new location
 ## Usage: wp-clone [destination] | wp-clone <source_project> <destination>

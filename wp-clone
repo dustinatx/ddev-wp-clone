@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 ## CanRunGlobally: true
 
-## Description: Clone current WordPress DDEV project to a new location
+## Description: Clone a WordPress DDEV project to a new location with database and URL replacement
 ## Usage: wp-clone [destination] | wp-clone <source_project> <destination>
-## Example: "ddev wp-clone new-project" or "ddev wp-clone ~/dev/sites/new-project" or "ddev wp-clone source-project new-project"
+## Example: "ddev wp-clone new-project" or "ddev wp-clone source-project new-project"
 
 set -euo pipefail
 
@@ -13,24 +13,46 @@ set -euo pipefail
 
 show_help() {
   cat <<EOF
-Clone current WordPress DDEV project to a new location
+Clone a WordPress DDEV project to a new location
+
+Creates a complete copy of a WordPress DDEV project including all files,
+database, and configuration. Automatically updates URLs in the database
+to match the new project name.
 
 Usage:
-  ddev wp-clone [destination]
-  ddev wp-clone <source_project> <destination>
+  ddev wp-clone                                   (interactive mode)
+  ddev wp-clone <destination>                     (from within source project)
+  ddev wp-clone <source_project> <destination>   (from any directory)
+
+Arguments:
+  destination      Project name (creates in same parent dir) or full path
+  source_project   Name of existing DDEV project to clone from
 
 Examples:
-  ddev wp-clone                           # Interactive mode
-  ddev wp-clone new-project               # Create in same parent directory
-  ddev wp-clone ~/dev/sites/new-project   # Create at specific path
-  ddev wp-clone old-project new-project   # Run from any directory using project names
+  ddev wp-clone                           Interactive mode - prompts for name and location
+  ddev wp-clone new-project               Clone to ../new-project (same parent directory)
+  ddev wp-clone ~/dev/sites/new-project   Clone to specific path
+  ddev wp-clone old-project new-project   Clone 'old-project' to ../new-project (global)
+  ddev wp-clone mysite /tmp/mysite-copy   Clone 'mysite' to /tmp/mysite-copy (global)
 
-The script will:
-  1. Export database from current project
-  2. Copy all files to new location
-  3. Update DDEV configuration
-  4. Import database and update URLs
-  5. Clean up temporary files
+Modes:
+  Single-arg and interactive modes must be run from within a DDEV project
+  directory. Two-arg mode can be run from anywhere.
+
+Operations performed:
+  1. Validate source is a WordPress project
+  2. Export database from source project
+  3. Copy all files (including .ddev config) to destination
+  4. Update DDEV project name in destination config
+  5. Start new project and import database
+  6. Replace URLs in database (both HTTPS and HTTP)
+  7. Clean up temporary database dumps
+
+Notes:
+  - DDEV project names must be globally unique
+  - URLs are replaced: https://old.ddev.site -> https://new.ddev.site
+  - Requires wp-cli (included in DDEV WordPress projects)
+  - Requires jq for JSON parsing
 EOF
   exit 0
 }

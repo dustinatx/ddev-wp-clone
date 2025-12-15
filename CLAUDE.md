@@ -11,8 +11,8 @@ This repository contains a DDEV global custom command for cloning WordPress proj
 ## Core Functionality
 
 The script performs these operations:
-1. Validates source (current project) and destination
-2. Exports database from current project to `ddev-temp/` directory
+1. Validates source and destination
+2. Exports database from source project to `ddev-temp/` directory
 3. Copies all files (including `.ddev` config) to destination
 4. Updates DDEV project name in destination's `config.yaml`
 5. Starts the new DDEV project and imports the database

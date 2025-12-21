@@ -432,12 +432,15 @@ echo ""
 
 echo "==> Checking source project status..."
 
+# Refresh DDEV project list to get current status (the cached list from earlier may be stale)
+DDEV_LIST_JSON=$(ddev list --json-output 2>/dev/null || true)
+
 PROJECT_STATUS=$(get_project_field "$SRC_PROJECT" "status" || echo "")
 if [ -z "$PROJECT_STATUS" ]; then
   PROJECT_STATUS="unknown"
 fi
 
-if [ "$PROJECT_STATUS" = "OK" ]; then
+if [ "$PROJECT_STATUS" = "running" ]; then
   echo "==> Source project is already running."
 elif [ "$PROJECT_STATUS" = "stopped" ] || [ "$PROJECT_STATUS" = "paused" ]; then
   echo "==> Source project is stopped. Starting it now..."

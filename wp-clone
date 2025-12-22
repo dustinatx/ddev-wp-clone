@@ -538,12 +538,12 @@ echo "==> Starting new DDEV project '$DEST_NAME'..."
   echo "==> Running wp search-replace (HTTPS)..."
   echo "    $OLD_URL_HTTPS  →  $NEW_URL_HTTPS"
   ddev wp search-replace "$OLD_URL_HTTPS" "$NEW_URL_HTTPS" \
-    --all-tables --precise --recurse-objects --skip-columns=guid
+    --all-tables --precise --skip-columns=guid
 
   echo "==> Running wp search-replace (HTTP)..."
   echo "    $OLD_URL_HTTP   →  $NEW_URL_HTTP"
   ddev wp search-replace "$OLD_URL_HTTP" "$NEW_URL_HTTP" \
-    --all-tables --precise --recurse-objects --skip-columns=guid
+    --all-tables --precise --skip-columns=guid
 )
 
 # --------------------------------------------------------

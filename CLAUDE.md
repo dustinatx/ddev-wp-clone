@@ -80,7 +80,7 @@ Uses the named source DDEV project regardless of current directory.
 **URL Replacement**:
 - Searches and replaces both HTTPS and HTTP URLs
 - URL pattern: `https://${PROJECT_NAME}.ddev.site` and `http://${PROJECT_NAME}.ddev.site`
-- Uses WP-CLI flags: `--all-tables --precise --recurse-objects --skip-columns=guid`
+- Uses WP-CLI flags: `--all-tables --precise --skip-columns=guid`
 - GUID column is skipped (WordPress best practice)
 
 **Advanced Features**:

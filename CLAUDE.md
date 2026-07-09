@@ -14,10 +14,11 @@ The script performs these operations:
 1. Validates source and destination
 2. Exports database from source project to `ddev-temp/` directory
 3. Copies all files (including `.ddev` config) to destination
-4. Updates DDEV project name in destination's `config.yaml`
-5. Starts the new DDEV project and imports the database
-6. Runs `wp search-replace` to update URLs (both HTTP and HTTPS)
-7. Cleans up temporary database dumps in both source and destination
+4. Switches the destination to a new git branch (named after the destination project), if it's a git repo
+5. Verifies destination's `config.yaml` and warns if it still has a leftover `name:` line
+6. Starts the new DDEV project and imports the database
+7. Runs `wp search-replace` to update URLs (both HTTP and HTTPS)
+8. Cleans up temporary database dumps in both source and destination
 
 ## Installation
 
@@ -68,8 +69,13 @@ Uses the named source DDEV project regardless of current directory.
 **DDEV Configuration**:
 - Uses `$DDEV_PROJECT` and `$DDEV_APPROOT` for source in in-project modes; uses `ddev list --json-output` + `jq` for two-arg mode
 - Validates WordPress project type from `.ddev/config.yaml` using `awk '/^type:/{print $2; exit}'`
-- Updates destination config using `sed -i.bak "s/^name: .*/name: $NEW_NAME/"`
+- Does NOT rewrite `name:` in destination config. Project configs are expected to omit `name:` so DDEV derives it from the directory name (which always matches `$DEST_NAME` — see Path Resolution above), keeping `config.yaml` byte-identical to the committed source and avoiding a git diff on every clone. If the copied config still has a `name:` line, the script warns via stderr instead of silently rewriting it, since that would leave `config.yaml` correct-looking but out of sync with git history.
 - Removes `.ddev/.imported-database` marker to allow fresh import
+
+**Git Handling**:
+- The copy includes `.git`, so the destination starts as a full copy of the source repo (same history, same `origin` remote) checked out on whatever branch the source had checked out
+- Immediately runs `git checkout -B "$DEST_NAME"` in the destination (only if `$DEST_PATH/.git` exists) to move off that branch, preventing accidental commits/pushes to the source's branch (e.g. `main`) from inside the clone
+- The `origin` remote is left untouched, so pushing the new branch back to the real repo (e.g. `git push -u origin $DEST_NAME` to open a PR) still works
 
 **Database Handling**:
 - Uses `ddev-temp/` directory for database dumps (auto-imported by DDEV on `ddev start`)

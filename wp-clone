@@ -43,13 +43,21 @@ Operations performed:
   1. Validate source is a WordPress project
   2. Export database from source project
   3. Copy all files (including .ddev config) to destination
-  4. Update DDEV project name in destination config
+  4. Create a new git branch in the destination, if it's a git repo
   5. Start new project and import database
   6. Replace URLs in database (both HTTPS and HTTP)
   7. Clean up temporary database dumps
 
 Notes:
   - DDEV project names must be globally unique
+  - Destination config.yaml should NOT have an explicit "name:" line. Leave
+    it out and DDEV derives the project name from the destination directory
+    name, so no rewrite is needed and the file stays identical to what's
+    committed in git. If a source project still has a "name:" line, this
+    script will warn rather than silently rewrite it.
+  - The destination starts on a new git branch (named after the destination
+    project) instead of whatever branch the source had checked out, so nothing
+    gets committed/pushed to that branch by accident from inside the clone.
   - URLs are replaced: https://old.ddev.site -> https://new.ddev.site
   - Requires wp-cli (included in DDEV WordPress projects)
   - Requires jq for JSON parsing
@@ -493,7 +501,21 @@ mkdir -p "$DEST_PATH"
 cp -a "$SRC_DIR"/. "$DEST_PATH"/
 
 # --------------------------------------------------------
-# Update DDEV Configuration
+# Switch to a New Git Branch
+# --------------------------------------------------------
+
+# The copy above includes .git, so the clone starts out on the same branch
+# (often main) tracking the same origin as the source project. Switch to a
+# dedicated branch right away so nothing gets committed/pushed to that
+# branch by accident from inside the clone. The origin remote is left
+# untouched, so pushing this branch to the real repo still works.
+if [ -d "$DEST_PATH/.git" ]; then
+  echo "==> Creating and switching to branch '$DEST_NAME'..."
+  (cd "$DEST_PATH" && git checkout -B "$DEST_NAME")
+fi
+
+# --------------------------------------------------------
+# Verify DDEV Configuration
 # --------------------------------------------------------
 
 DEST_CONFIG="$DEST_PATH/.ddev/config.yaml"
@@ -502,13 +524,28 @@ if [ ! -f "$DEST_CONFIG" ]; then
   exit 1
 fi
 
-echo "==> Updating DDEV project name in config.yaml..."
-sed -i.bak "s/^name: .*/name: $DEST_NAME/" "$DEST_CONFIG"
-rm -f "$DEST_CONFIG.bak"
+# DDEV derives the project name from the enclosing directory name when
+# config.yaml has no "name:" line, so a fresh clone in a new directory
+# automatically gets the right, unique project name with no edit needed
+# (and the file stays identical to what's committed in git).
+if grep -q '^name:' "$DEST_CONFIG"; then
+  echo "⚠️  Warning: $DEST_CONFIG still has an explicit 'name:' line copied from the source project." >&2
+  echo "    This clone will try to use that name, which will collide with the source project." >&2
+  echo "    Remove the 'name:' line from the source project's config.yaml (DDEV will derive the" >&2
+  echo "    name from the directory instead) to avoid this and keep config.yaml diff-free on clone." >&2
+fi
 
 # Clear imported-database marker to allow fresh import
 echo "==> Clearing imported-database marker..."
 rm -f "$DEST_PATH/.ddev/.imported-database"
+
+# Remove stale traefik config (contains old project name; DDEV regenerates on start)
+rm -rf "$DEST_PATH/.ddev/traefik"
+
+# Remove wp-config-ddev.php so DDEV regenerates it with correct DB credentials on start
+# (if disable_settings_management is true in config.yaml, it won't be regenerated, but
+# the copied version would have the wrong credentials anyway)
+rm -f "$DEST_PATH/wp-config-ddev.php"
 
 # --------------------------------------------------------
 # Verify ddev-temp exists in destination

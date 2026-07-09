@@ -56,7 +56,7 @@ The script clones:
 - ✅ WordPress uploads, themes, plugins
 
 The script also:
-- ✅ Updates DDEV project name
+- ✅ Switches the clone to its own new git branch (leaves the `origin` remote intact, so you can still push it)
 - ✅ Replaces URLs (both HTTP and HTTPS)
 - ✅ Cleans up temporary files
 - ✅ Leaves source project unchanged
@@ -70,24 +70,27 @@ The script also:
 ## How It Works
 
 1. Exports database from source project to `ddev-temp/` directory
-2. Copies all files to destination
-3. Updates DDEV project name in destination's `.ddev/config.yaml`
-4. Starts the new project and imports database
-5. Runs `wp search-replace` to update URLs:
+2. Copies all files (including `.git`) to destination
+3. Switches the destination to a new git branch, if it's a git repo, so nothing lands on the source's branch by accident
+4. Verifies destination's `.ddev/config.yaml` (warns if it still has a leftover `name:` line — see Notes)
+5. Starts the new project and imports database
+6. Runs `wp search-replace` to update URLs:
    - `https://old-project.ddev.site` → `https://new-project.ddev.site`
    - `http://old-project.ddev.site` → `http://new-project.ddev.site`
-6. Cleans up temporary database dumps
+7. Cleans up temporary database dumps
 
 ## Notes
 
 - Destination must not already exist (prevents accidental overwrites)
 - New project name must differ from source (prevents DDEV conflicts)
 - New project name must be globally unique across all DDEV projects
+- **Source projects' `.ddev/config.yaml` should omit the `name:` field.** DDEV then derives the project name from the directory name — which this script always matches to the destination path — so `config.yaml` is copied byte-for-byte and never shows up as a git diff after cloning. If a source project still has an explicit `name:` line, the script warns (doesn't rewrite) since the copied name would collide with the source project.
 - GUID columns are skipped during search-replace (WordPress best practice)
 - Source project is automatically started if not running
 - Confirmation prompt shown before cloning proceeds
 - Interactive retry loop if destination exists or name conflicts with existing projects
 - Two-argument mode ignores the current working directory and fails fast on invalid source/destination
+- If the destination is a git repo, it's switched to a new branch (named after the destination project) right after copying, so you never end up committing or pushing to the branch the source had checked out (e.g. `main`) by accident. The `origin` remote is untouched — push the new branch normally when you're ready.
 
 ## License
 

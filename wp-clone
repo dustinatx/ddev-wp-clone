@@ -2,8 +2,8 @@
 ## CanRunGlobally: true
 
 ## Description: Clone a WordPress DDEV project to a new location with database and URL replacement
-## Usage: wp-clone [destination] | wp-clone <source_project> <destination>
-## Example: "ddev wp-clone new-project" or "ddev wp-clone source-project new-project"
+## Usage: wp-clone [-y] [--branch <name>] [destination] | wp-clone [-y] [--branch <name>] <source_project> <destination>
+## Example: "ddev wp-clone new-project" or "ddev wp-clone -y --branch feature/x source-project ~/dev/sites/new-project"
 
 set -euo pipefail
 
@@ -20,13 +20,23 @@ database, and configuration. Automatically updates URLs in the database
 to match the new project name.
 
 Usage:
-  ddev wp-clone                                   (interactive mode)
-  ddev wp-clone <destination>                     (from within source project)
-  ddev wp-clone <source_project> <destination>   (from any directory)
+  ddev wp-clone [options]                                   (interactive mode)
+  ddev wp-clone [options] <destination>                     (from within source project)
+  ddev wp-clone [options] <source_project> <destination>   (from any directory)
 
 Arguments:
   destination      Project name (creates in same parent dir) or full path
   source_project   Name of existing DDEV project to clone from
+
+Options (may appear anywhere on the command line):
+  --branch <name>  After copying, check out branch <name> from origin (GitHub),
+                   tracking origin/<name>, instead of creating a new branch
+                   named after the clone. Fails before copying anything if the
+                   branch isn't on origin. Also accepted as --branch=<name>.
+  -y, --yes        Skip the confirmation prompt. Never prompts at all: a
+                   destination is required, and an invalid destination is an
+                   error instead of a prompt for a new name.
+  -h, --help       Show this help
 
 Examples:
   ddev wp-clone                           Interactive mode - prompts for name and location
@@ -34,21 +44,30 @@ Examples:
   ddev wp-clone ~/dev/sites/new-project   Clone to specific path
   ddev wp-clone old-project new-project   Clone 'old-project' to ../new-project (global)
   ddev wp-clone mysite /tmp/mysite-copy   Clone 'mysite' to /tmp/mysite-copy (global)
+  ddev wp-clone -y ~/dev/sites/sandbox/mysite-test
+                                          Clone without the confirmation prompt
+  ddev wp-clone -y --branch feature/foo ~/dev/sites/wip/mysite-foo
+                                          Clone and check out an existing branch from origin
 
 Modes:
   Single-arg and interactive modes must be run from within a DDEV project
   directory. Two-arg mode can be run from anywhere.
 
 Operations performed:
-  1. Validate source is a WordPress project
+  1. Validate source is a WordPress project with no uncommitted changes
   2. Export database from source project
   3. Copy all files (including .ddev config) to destination
-  4. Create a new git branch in the destination, if it's a git repo
+  4. In the destination, if it's a git repo: create a new git branch named
+     after the clone, or with --branch, check out that branch from origin
   5. Start new project and import database
   6. Replace URLs in database (both HTTPS and HTTP)
   7. Clean up temporary database dumps
 
 Notes:
+  - Refuses to run if the source project's git working tree has uncommitted
+    or untracked changes (gitignored files don't count). They would be copied
+    into the clone and also stay in the source, leaving the same work in two
+    places. Commit, stash or remove them first.
   - DDEV project names must be globally unique
   - Destination config.yaml should NOT have an explicit "name:" line. Leave
     it out and DDEV derives the project name from the destination directory
@@ -58,6 +77,7 @@ Notes:
   - The destination starts on a new git branch (named after the destination
     project) instead of whatever branch the source had checked out, so nothing
     gets committed/pushed to that branch by accident from inside the clone.
+    With --branch, it starts on that branch from origin instead.
   - URLs are replaced: https://old.ddev.site -> https://new.ddev.site
   - Requires wp-cli (included in DDEV WordPress projects)
   - Requires jq for JSON parsing
@@ -65,9 +85,64 @@ EOF
   exit 0
 }
 
-# Parse help flag
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  show_help
+# Parse options. Options may appear anywhere; everything else is a positional
+# argument. The positional arguments are put back into "$@" so the mode logic
+# below sees exactly what it would have seen without any options.
+ASSUME_YES=false
+BRANCH=""
+POSITIONAL=()
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h|--help)
+      show_help
+      ;;
+    -y|--yes)
+      ASSUME_YES=true
+      shift
+      ;;
+    --branch)
+      if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ "$2" == -* ]]; then
+        echo "Error: --branch requires a branch name." >&2
+        exit 1
+      fi
+      BRANCH="$2"
+      shift 2
+      ;;
+    --branch=*)
+      BRANCH="${1#--branch=}"
+      if [ -z "$BRANCH" ]; then
+        echo "Error: --branch requires a branch name." >&2
+        exit 1
+      fi
+      shift
+      ;;
+    --)
+      shift
+      while [ "$#" -gt 0 ]; do
+        POSITIONAL+=("$1")
+        shift
+      done
+      ;;
+    -*)
+      echo "Error: Unknown option: $1" >&2
+      echo "Run 'ddev wp-clone --help' for usage." >&2
+      exit 1
+      ;;
+    *)
+      POSITIONAL+=("$1")
+      shift
+      ;;
+  esac
+done
+
+set -- ${POSITIONAL[@]+"${POSITIONAL[@]}"}
+
+if [ "$ASSUME_YES" = true ] && [ "$#" -eq 0 ]; then
+  echo "Error: A destination is required with -y (interactive mode needs prompts)." >&2
+  echo "Usage: ddev wp-clone -y [--branch <name>] <destination>" >&2
+  echo "       ddev wp-clone -y [--branch <name>] <source_project> <destination>" >&2
+  exit 1
 fi
 
 # Ensure ddev and jq are available
@@ -178,6 +253,56 @@ if [[ "$PROJECT_TYPE" != wordpress* ]]; then
   echo "Error: Source DDEV project is not WordPress (type: $PROJECT_TYPE)." >&2
   echo "This command only works with WordPress projects." >&2
   exit 1
+fi
+
+# --------------------------------------------------------
+# Refuse a Source with Uncommitted Changes
+# --------------------------------------------------------
+
+# Uncommitted or untracked files would be copied into the clone and also stay
+# in the source, leaving the same work in two places. Gitignored files (core,
+# third-party plugins, uploads) don't count. ddev-temp/ is excluded because
+# this script creates and deletes it itself.
+SRC_IS_GIT=false
+if git -C "$SRC_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  SRC_IS_GIT=true
+  SRC_GIT_STATUS=$(git -C "$SRC_DIR" status --porcelain -- . ':(exclude)ddev-temp')
+  if [ -n "$SRC_GIT_STATUS" ]; then
+    echo "Error: Source project has uncommitted changes:" >&2
+    echo "$SRC_GIT_STATUS" | sed 's/^/    /' >&2
+    echo "" >&2
+    echo "They would be copied into the clone and also stay in the source, leaving" >&2
+    echo "the same work in two places. Commit, stash or remove them, then run" >&2
+    echo "wp-clone again." >&2
+    exit 1
+  fi
+fi
+
+# --------------------------------------------------------
+# Validate --branch (before anything is exported or copied)
+# --------------------------------------------------------
+
+if [ -n "$BRANCH" ]; then
+  if [ ! -d "$SRC_DIR/.git" ]; then
+    echo "Error: --branch needs the source project to be a git repository (no .git directory in $SRC_DIR)." >&2
+    exit 1
+  fi
+  if ! git -C "$SRC_DIR" remote get-url origin >/dev/null 2>&1; then
+    echo "Error: --branch needs an 'origin' remote, but the source repository has none." >&2
+    exit 1
+  fi
+
+  echo "Checking that branch '$BRANCH' exists on origin..."
+  LS_REMOTE_STATUS=0
+  git -C "$SRC_DIR" ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null || LS_REMOTE_STATUS=$?
+  if [ "$LS_REMOTE_STATUS" -eq 2 ]; then
+    echo "Error: Branch '$BRANCH' is not on origin ($(git -C "$SRC_DIR" remote get-url origin))." >&2
+    echo "Push it first, or check the name." >&2
+    exit 1
+  elif [ "$LS_REMOTE_STATUS" -ne 0 ]; then
+    echo "Error: Couldn't reach origin to check for branch '$BRANCH' (git ls-remote exit code $LS_REMOTE_STATUS)." >&2
+    exit 1
+  fi
 fi
 
 # --------------------------------------------------------
@@ -325,6 +450,12 @@ if [ "$MODE" != "two-arg" ]; then
       VALIDATION_PASSED=true
     fi
 
+    # With -y there's no one to ask: fail instead of prompting
+    if [ "$VALIDATION_PASSED" = false ] && [ "$ASSUME_YES" = true ]; then
+      echo "Error: $VALIDATION_ERROR" >&2
+      exit 1
+    fi
+
     # If validation failed, ask for a new name
     if [ "$VALIDATION_PASSED" = false ]; then
       echo ""
@@ -419,6 +550,11 @@ echo "Source Project:  $SRC_PROJECT"
 echo "Source Path:     $SRC_DIR"
 echo "Dest Project:    $DEST_NAME"
 echo "Dest Path:       $DEST_PATH"
+if [ -n "$BRANCH" ]; then
+  echo "Git Branch:      $BRANCH (from origin)"
+elif [ -d "$SRC_DIR/.git" ]; then
+  echo "Git Branch:      $DEST_NAME (new)"
+fi
 echo ""
 echo "URL Changes:"
 echo "  $OLD_URL_HTTPS  →  $NEW_URL_HTTPS"
@@ -426,13 +562,29 @@ echo "  $OLD_URL_HTTP   →  $NEW_URL_HTTP"
 echo "========================================="
 echo ""
 
-read -p "Proceed with cloning? (y/n): " CONFIRM
-if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
-  echo "Aborted."
-  exit 0
+if [ "$ASSUME_YES" = true ]; then
+  echo "Proceeding without confirmation (-y)."
+else
+  read -p "Proceed with cloning? (y/n): " CONFIRM
+  if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
+    echo "Aborted."
+    exit 0
+  fi
 fi
 
 echo ""
+
+# --------------------------------------------------------
+# Fetch --branch into the Source Repository
+# --------------------------------------------------------
+
+# Fetching here (rather than in the clone) only updates the source's
+# origin/<branch> remote-tracking ref. The copied .git then already has it,
+# so the checkout in the clone needs no network access.
+if [ -n "$BRANCH" ]; then
+  echo "==> Fetching branch '$BRANCH' from origin..."
+  git -C "$SRC_DIR" fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+fi
 
 # --------------------------------------------------------
 # Ensure Source Project is Running
@@ -509,9 +661,22 @@ cp -a "$SRC_DIR"/. "$DEST_PATH"/
 # dedicated branch right away so nothing gets committed/pushed to that
 # branch by accident from inside the clone. The origin remote is left
 # untouched, so pushing this branch to the real repo still works.
+#
+# With --branch, check out that existing branch instead, tracking origin.
+# -B resets any stale local copy of it (copied from the source) to match
+# origin, which was fetched above.
 if [ -d "$DEST_PATH/.git" ]; then
-  echo "==> Creating and switching to branch '$DEST_NAME'..."
-  (cd "$DEST_PATH" && git checkout -B "$DEST_NAME")
+  if [ -n "$BRANCH" ]; then
+    echo "==> Checking out branch '$BRANCH' from origin..."
+    (cd "$DEST_PATH" && git checkout -B "$BRANCH" --track "origin/$BRANCH")
+  else
+    echo "==> Creating and switching to branch '$DEST_NAME'..."
+    (cd "$DEST_PATH" && git checkout -B "$DEST_NAME")
+  fi
+elif [ -n "$BRANCH" ]; then
+  echo "Error: --branch was given, but $DEST_PATH/.git is not a directory, so the branch can't be checked out." >&2
+  echo "       The clone was copied but not started. Remove $DEST_PATH and check the source repository." >&2
+  exit 1
 fi
 
 # --------------------------------------------------------
@@ -600,6 +765,9 @@ echo "✅ Clone Complete!"
 echo "========================================="
 echo "New project: $DEST_NAME"
 echo "Location:    $DEST_PATH"
+if [ -d "$DEST_PATH/.git" ]; then
+  echo "Git branch:  $(git -C "$DEST_PATH" symbolic-ref --short HEAD 2>/dev/null || echo '(detached)')"
+fi
 echo ""
 echo "Next steps:"
 echo "  cd $DEST_PATH"

@@ -11,10 +11,10 @@ This repository contains a DDEV global custom command for cloning WordPress proj
 ## Core Functionality
 
 The script performs these operations:
-1. Validates source and destination
+1. Validates source and destination, and refuses a source whose git working tree has uncommitted or untracked changes
 2. Exports database from source project to `ddev-temp/` directory
 3. Copies all files (including `.ddev` config) to destination
-4. Switches the destination to a new git branch (named after the destination project), if it's a git repo
+4. Switches the destination to a new git branch (named after the destination project), if it's a git repo. With `--branch <name>`, checks out that existing branch from `origin` instead
 5. Verifies destination's `config.yaml` and warns if it still has a leftover `name:` line
 6. Starts the new DDEV project and imports the database
 7. Runs `wp search-replace` to update URLs (both HTTP and HTTPS)
@@ -56,6 +56,12 @@ ddev wp-clone source_project ~/dev/sites/new-project
 ```
 Uses the named source DDEV project regardless of current directory.
 
+**Options** (parsed first, anywhere on the command line; the remaining positional arguments are put back into `"$@"` so the mode logic is unchanged):
+- `--branch <name>` / `--branch=<name>`: check out `<name>` from `origin` in the clone instead of creating a new branch
+- `-y` / `--yes`: skip the confirmation prompt; never prompts (destination required, validation errors exit instead of re-prompting)
+- `-h` / `--help`
+- Any other `-*` argument is an error
+
 **Behavior:**
 - Interactive/one-arg modes require running inside the source DDEV project; two-arg mode can run globally
 - Uses current project as source in legacy modes (via `$DDEV_PROJECT` and `$DDEV_APPROOT`); two-arg mode resolves source via `ddev list --json-output`
@@ -74,7 +80,9 @@ Uses the named source DDEV project regardless of current directory.
 
 **Git Handling**:
 - The copy includes `.git`, so the destination starts as a full copy of the source repo (same history, same `origin` remote) checked out on whatever branch the source had checked out
+- Refuses to run if `git -C "$SRC_DIR" status --porcelain -- . ':(exclude)ddev-temp'` prints anything, since uncommitted work would end up in two places. Gitignored files don't count
 - Immediately runs `git checkout -B "$DEST_NAME"` in the destination (only if `$DEST_PATH/.git` exists) to move off that branch, preventing accidental commits/pushes to the source's branch (e.g. `main`) from inside the clone
+- With `--branch`: before the confirmation prompt, `git ls-remote --exit-code --heads origin` checks the branch exists (exit 2 = not on origin, other = can't reach origin). After confirming, it's fetched into the *source* repo's `origin/<name>` ref (forced refspec), so the copied `.git` already has it and the clone runs `git checkout -B "$BRANCH" --track "origin/$BRANCH"` with no network access
 - The `origin` remote is left untouched, so pushing the new branch back to the real repo (e.g. `git push -u origin $DEST_NAME` to open a PR) still works
 
 **Database Handling**:
@@ -106,6 +114,8 @@ The script validates:
 - In in-project modes: script is run from within a DDEV project (checks `$DDEV_PROJECT` and `$DDEV_APPROOT`)
 - `ddev` command is available in PATH and `jq` is available on host
 - Source project exists (via `ddev list --json-output`) and is WordPress (checks `type:` in `.ddev/config.yaml`)
+- Source git working tree is clean (if it's a git repo)
+- With `--branch`: source has a `.git` directory and an `origin` remote, and the branch exists on `origin`
 - Destination path does not exist
 - New project name differs from source project name
 - New project name is globally unique across all DDEV projects (via `ddev list`)

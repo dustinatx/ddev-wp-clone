@@ -42,6 +42,16 @@ Four modes are available:
    ```
    - If the destination has no `/`, it is created as a sibling of the source project directory.
 
+**Options** (may appear anywhere on the command line):
+
+- `--branch <name>` (or `--branch=<name>`): after copying, check out the existing branch `<name>` from `origin`, tracking `origin/<name>`, instead of creating a new branch named after the clone. It checks that the branch is on `origin` before exporting or copying anything, and fails if it isn't.
+- `-y` / `--yes`: skip the confirmation prompt. With `-y` the script never prompts: a destination is required, and an invalid destination is an error instead of a request for a new name. Useful when the script is run by another tool.
+
+```bash
+ddev wp-clone -y ~/dev/sites/sandbox/mysite-test
+ddev wp-clone -y --branch feature/foo ~/dev/sites/wip/mysite-foo
+```
+
 **Help:**
 ```bash
 ddev wp-clone --help
@@ -56,7 +66,7 @@ The script clones:
 - ✅ WordPress uploads, themes, plugins
 
 The script also:
-- ✅ Switches the clone to its own new git branch (leaves the `origin` remote intact, so you can still push it)
+- ✅ Switches the clone to its own new git branch, or with `--branch`, to an existing branch from `origin` (leaves the `origin` remote intact, so you can still push it)
 - ✅ Replaces URLs (both HTTP and HTTPS)
 - ✅ Cleans up temporary files
 - ✅ Leaves source project unchanged
@@ -69,17 +79,20 @@ The script also:
 
 ## How It Works
 
-1. Exports database from source project to `ddev-temp/` directory
-2. Copies all files (including `.git`) to destination
-3. Switches the destination to a new git branch, if it's a git repo, so nothing lands on the source's branch by accident
-4. Verifies destination's `.ddev/config.yaml` (warns if it still has a leftover `name:` line — see Notes)
-5. Starts the new project and imports database
-6. Runs `wp search-replace` to update URLs:
+1. Refuses to start if the source's git working tree has uncommitted or untracked changes (see Notes)
+2. Exports database from source project to `ddev-temp/` directory
+3. Copies all files (including `.git`) to destination
+4. Switches the destination to a new git branch, if it's a git repo, so nothing lands on the source's branch by accident. With `--branch`, checks out that branch from `origin` instead
+5. Verifies destination's `.ddev/config.yaml` (warns if it still has a leftover `name:` line — see Notes)
+6. Starts the new project and imports database
+7. Runs `wp search-replace` to update URLs:
    - `https://old-project.ddev.site` → `https://new-project.ddev.site`
    - `http://old-project.ddev.site` → `http://new-project.ddev.site`
-7. Cleans up temporary database dumps
+8. Cleans up temporary database dumps
 
 ## Notes
+
+- **The source must have no uncommitted changes.** If the source is a git repo and `git status` shows modified or untracked files, the script stops before doing anything. Those files would be copied into the clone and also stay in the source, leaving the same work in two places. Gitignored files don't count (on a site whose `.gitignore` ignores everything not allowlisted, a stray file at the root is ignored and won't block a clone). `ddev-temp/` is excluded because the script manages it.
 
 - Destination must not already exist (prevents accidental overwrites)
 - New project name must differ from source (prevents DDEV conflicts)

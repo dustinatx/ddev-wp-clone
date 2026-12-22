@@ -108,6 +108,21 @@ Uses the named source DDEV project regardless of current directory.
 - Global DDEV project name validation to prevent conflicts
 - Two-argument global mode ignores current working directory and fails fast on invalid inputs
 
+## Testing
+
+```bash
+./tests/run.sh           # all tests, a few seconds
+./tests/run.sh branch    # only tests whose name contains "branch"
+./tests/lint.sh          # shellcheck (needs uvx)
+```
+
+Run both before committing a change to `wp-clone`. `~/.ddev/commands/host/wp-clone` is a symlink to this repo, so an edit is live as soon as it's saved. To try a risky edit first, test a copy: `WP_CLONE=/path/to/copy ./tests/run.sh`.
+
+- The tests use a fake `ddev` (`tests/stub/ddev`) and real git repos in a temp folder. They never touch real DDEV projects or Docker, and refuse to run if `ddev` isn't the fake one.
+- If `wp-clone` starts using another `ddev` command, add it to the fake one. Unknown commands fail on purpose.
+- The fake can't show how the real DDEV reacts. After changing the export, copy, start or import steps, also make one real clone.
+- What a failed run leaves behind isn't tested yet, because today's behavior (a leftover dump and half-made clone) is a known problem.
+
 ## Error Handling
 
 The script validates:

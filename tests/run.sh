@@ -57,7 +57,9 @@ setup() {
   ORIGIN="$T/origin.git"
   HOME="$T/home"
   export STUB_DIR="$T/stub"
-  mkdir -p "$HOME" "$STUB_DIR" "$SRC/.ddev/traefik" "$SRC/wp-content/uploads"
+  # Inside $T, so the leftover checks also see temp files
+  export TMPDIR="$T/tmp"
+  mkdir -p "$HOME" "$TMPDIR" "$STUB_DIR" "$SRC/.ddev/traefik" "$SRC/wp-content/uploads"
 
   printf 'type: wordpress\ndocroot: ""\n' > "$SRC/.ddev/config.yaml"
   printf '%s\n' /ddev-temp/ /wp-config-ddev.php /.ddev/traefik/ /wp-content/uploads/ > "$SRC/.gitignore"
@@ -510,11 +512,14 @@ test_source_started_only_when_not_running() {
 # What a failed run leaves behind is not checked: today it leaves the dump and
 # the half-made clone, which is a known problem (assessment #1), not a promise.
 test_failure_is_reported() {
-  local step
+  local step expected
   for step in "wp core is-installed" start export-db import-db "wp search-replace https" "wp search-replace http:"; do
     export STUB_FAIL="$step"
     clone -y "new-$(calls "|list")"
-    [ "$RC" -ne 0 ] || fail "exit code should not be 0 when '$step' fails"
+    # The fake ddev's own exit code, except where wp-clone reports the error itself
+    expected=42
+    [ "$step" != "wp core is-installed" ] || expected=1
+    eq "exit code when '$step' fails" "$RC" "$expected"
     not_says "Clone Complete"
     eq "ddev call after the failed '$step'" "$(tail -1 "$STUB_DIR/calls.log" | cut -d'|' -f2 | grep -cF -- "$step")" 1
     # Clear what the failed run left, so the next one starts clean

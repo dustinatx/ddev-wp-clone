@@ -2,7 +2,7 @@
 # Fake `ddev` for tests/run.sh. Never calls the real one.
 #
 # STUB_DIR   where list.json, calls.log and imported live (set per test)
-# STUB_FAIL  fail any call whose arguments start with this text
+# STUB_FAIL  fail any call whose arguments start with this text (exit code 42)
 #
 # Unknown calls exit 97: when wp-clone starts using another ddev command,
 # add it here on purpose.
@@ -17,7 +17,7 @@ echo "$PWD|$*" >> "$STUB_DIR/calls.log"
 
 if [ -n "${STUB_FAIL:-}" ] && [[ "$*" == "$STUB_FAIL"* ]]; then
   echo "stub ddev: forced failure of '$*'" >&2
-  exit 1
+  exit 42
 fi
 
 need_project() {

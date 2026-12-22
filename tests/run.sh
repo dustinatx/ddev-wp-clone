@@ -429,6 +429,100 @@ test_allow_source_without_git() {
 }
 
 # --------------------------------------------------------
+# --branch and -y: what the to-wip skill relies on
+# --------------------------------------------------------
+
+test_branch_unattended_clone() {
+  # The exact call: ddev wp-clone -y --branch <branch> <absolute path>
+  clone -y --branch "$FEATURE" "$SITES/wip/src-x"
+  cloned_to "$SITES/wip/src-x"
+  eq "branch" "$(branch_of "$SITES/wip/src-x")" "$FEATURE"
+  eq "upstream" "$(git -C "$SITES/wip/src-x" rev-parse --abbrev-ref "$FEATURE@{upstream}")" "origin/$FEATURE"
+}
+
+test_branch_uses_origin_not_a_stale_local_copy() {
+  git -C "$SRC" branch "$FEATURE" main
+  # Someone else pushes to the branch
+  git clone -q --branch "$FEATURE" "$ORIGIN" "$T/other"
+  git -C "$T/other" commit -q --allow-empty -m "Newer"
+  git -C "$T/other" push -q origin "$FEATURE"
+
+  local before
+  before="$(source_state)"
+  clone -y --branch "$FEATURE" new
+  cloned_to "$SITES/new"
+  eq "commit" "$(git -C "$SITES/new" rev-parse HEAD)" "$(git -C "$T/other" rev-parse HEAD)"
+  eq "source state" "$(source_state)" "$before"
+}
+
+test_branch_not_on_origin() {
+  git -C "$SRC" branch local-only
+  clone -y --branch local-only new
+  refused "Branch 'local-only' is not on origin"
+}
+
+test_branch_origin_unreachable() {
+  git -C "$SRC" remote set-url origin "$T/gone.git"
+  clone -y --branch "$FEATURE" new
+  refused "Couldn't reach origin"
+}
+
+test_branch_needs_git_and_origin() {
+  git -C "$SRC" remote remove origin
+  clone -y --branch "$FEATURE" new
+  refused "needs an 'origin' remote"
+  rm -rf -- "$SRC/.git"
+  BEFORE="$(site_dirs)"
+  clone -y --branch "$FEATURE" new
+  refused "needs the source project to be a git repository"
+}
+
+test_yes_needs_a_destination() {
+  # Input that would complete interactive mode, to prove -y never reads it
+  STDIN="new\n1\ny\n" clone -y
+  refused "A destination is required with -y"
+}
+
+test_yes_never_asks_for_another_name() {
+  STDIN="new\ny\n" clone -y taken
+  refused "A DDEV project named 'taken' already exists"
+}
+
+# --------------------------------------------------------
+# Starting the source, and failures partway through
+# --------------------------------------------------------
+
+test_source_started_only_when_not_running() {
+  clone -y one
+  cloned_to "$SITES/one"
+  eq "starts of a running source" "$(calls "$SRC|start")" 0
+
+  local status expected=0
+  for status in stopped paused; do
+    set_projects "$status"
+    clone -y "from-$status"
+    cloned_to "$SITES/from-$status"
+    expected=$((expected + 1))
+    eq "starts of the source" "$(calls "$SRC|start")" "$expected"
+  done
+}
+
+# What a failed run leaves behind is not checked: today it leaves the dump and
+# the half-made clone, which is a known problem (assessment #1), not a promise.
+test_failure_is_reported() {
+  local step
+  for step in "wp core is-installed" start export-db import-db "wp search-replace https" "wp search-replace http:"; do
+    export STUB_FAIL="$step"
+    clone -y "new-$(calls "|list")"
+    [ "$RC" -ne 0 ] || fail "exit code should not be 0 when '$step' fails"
+    not_says "Clone Complete"
+    eq "ddev call after the failed '$step'" "$(tail -1 "$STUB_DIR/calls.log" | cut -d'|' -f2 | grep -cF -- "$step")" 1
+    # Clear what the failed run left, so the next one starts clean
+    rm -rf -- "$SRC/ddev-temp"
+  done
+}
+
+# --------------------------------------------------------
 # Run
 # --------------------------------------------------------
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for wp-clone, using a fake `ddev` and real git repos in a temp folder.
-# Needs only bash, git and jq: no DDEV, Docker or network.
+# Needs only bash, git, jq and perl: no DDEV, Docker or network.
 #
 #   ./tests/run.sh                     run everything
 #   ./tests/run.sh retry               run tests whose name contains "retry"
@@ -100,11 +100,13 @@ clone() {
 }
 
 # Like clone, but in its own process group, so that STUB_SIGNAL hits wp-clone
-# and not the tests
+# and not the tests. perl restores the default Ctrl-C behavior, which is off when
+# the tests themselves run in the background; bash can't turn it back on.
 clone_in_own_group() {
   RC=0
   set -m
-  (cd "$CWD" && env ${PROJECT_ENV[@]+"${PROJECT_ENV[@]}"} "$WP_CLONE" "$@") < /dev/null > "$T/out" 2>&1 &
+  (cd "$CWD" && env ${PROJECT_ENV[@]+"${PROJECT_ENV[@]}"} \
+    perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die $!' "$WP_CLONE" "$@") < /dev/null > "$T/out" 2>&1 &
   wait $! || RC=$?
   set +m
   OUT="$(cat "$T/out")"
@@ -462,19 +464,21 @@ test_refuse_untracked_file_in_source() {
   says "wp-content/untracked.php"
 }
 
-# --------------------------------------------------------
-# Sources that must be allowed
-# --------------------------------------------------------
-
-test_allow_leftover_ddev_temp_in_source() {
-  # Even in a project that doesn't gitignore ddev-temp/
+test_refuse_ddev_temp_that_git_does_not_ignore() {
+  # Could hold a database dump from an earlier version of wp-clone
   sed -i.bak '/ddev-temp/d' "$SRC/.gitignore" && rm "$SRC/.gitignore.bak"
   git -C "$SRC" commit -qam "Stop ignoring ddev-temp"
   mkdir "$SRC/ddev-temp"
   echo "leftover" > "$SRC/ddev-temp/other.txt"
+  BEFORE="$(site_dirs)"
   clone -y new
-  cloned_to "$SITES/new"
+  refused "uncommitted changes"
+  says "ddev-temp/"
 }
+
+# --------------------------------------------------------
+# Sources that must be allowed
+# --------------------------------------------------------
 
 test_allow_source_without_git() {
   rm -rf -- "$SRC/.git"

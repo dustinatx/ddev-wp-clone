@@ -80,7 +80,7 @@ Uses the named source DDEV project regardless of current directory.
 
 **Git Handling**:
 - The copy includes `.git`, so the destination starts as a full copy of the source repo (same history, same `origin` remote) checked out on whatever branch the source had checked out
-- Refuses to run if `git -C "$SRC_DIR" status --porcelain -- . ':(exclude)ddev-temp'` prints anything, since uncommitted work would end up in two places. Gitignored files don't count
+- Refuses to run if `git -C "$SRC_DIR" status --porcelain -- .` prints anything, since uncommitted work would end up in two places. Gitignored files don't count
 - Immediately runs `git checkout -B "$DEST_NAME"` in the destination (only if `$DEST_PATH/.git` exists) to move off that branch, preventing accidental commits/pushes to the source's branch (e.g. `main`) from inside the clone
 - With `--branch`: before the confirmation prompt, `git ls-remote --exit-code --heads origin` checks the branch exists (exit 2 = not on origin, other = can't reach origin). After confirming, it's fetched into the *source* repo's `origin/<name>` ref (forced refspec), so the copied `.git` already has it and the clone runs `git checkout -B "$BRANCH" --track "origin/$BRANCH"` with no network access
 - The `origin` remote is left untouched, so pushing the new branch back to the real repo (e.g. `git push -u origin $DEST_NAME` to open a PR) still works

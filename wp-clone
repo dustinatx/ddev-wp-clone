@@ -296,10 +296,9 @@ fi
 
 # Uncommitted or untracked files would be copied into the clone and also stay
 # in the source, leaving the same work in two places. Gitignored files (core,
-# third-party plugins, uploads) don't count. ddev-temp/ is excluded because
-# earlier versions of this script could leave it behind.
+# third-party plugins, uploads) don't count.
 if git -C "$SRC_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  SRC_GIT_STATUS=$(git -C "$SRC_DIR" status --porcelain -- . ':(exclude)ddev-temp')
+  SRC_GIT_STATUS=$(git -C "$SRC_DIR" status --porcelain -- .)
   if [ -n "$SRC_GIT_STATUS" ]; then
     echo "Error: Source project has uncommitted changes:" >&2
     echo "$SRC_GIT_STATUS" | sed 's/^/    /' >&2

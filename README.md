@@ -92,7 +92,7 @@ The script also:
 
 ## Notes
 
-- **The source must have no uncommitted changes.** If the source is a git repo and `git status` shows modified or untracked files, the script stops before doing anything. Those files would be copied into the clone and also stay in the source, leaving the same work in two places. Gitignored files don't count (on a site whose `.gitignore` ignores everything not allowlisted, a stray file at the root is ignored and won't block a clone). `ddev-temp/` is excluded because earlier versions of the script could leave it behind.
+- **The source must have no uncommitted changes.** If the source is a git repo and `git status` shows modified or untracked files, the script stops before doing anything. Those files would be copied into the clone and also stay in the source, leaving the same work in two places. Gitignored files don't count (on a site whose `.gitignore` ignores everything not allowlisted, a stray file at the root is ignored and won't block a clone).
 
 - Destination must not already exist (prevents accidental overwrites)
 - New project name must differ from source (prevents DDEV conflicts)

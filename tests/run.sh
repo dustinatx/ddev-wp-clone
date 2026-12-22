@@ -201,6 +201,234 @@ test_clone_leaves_source_unchanged() {
 }
 
 # --------------------------------------------------------
+# Modes: where the clone goes
+# --------------------------------------------------------
+
+test_mode_name_only() {
+  STDIN="y\n" clone new
+  cloned_to "$SITES/new"
+}
+
+test_mode_absolute_path_creates_missing_parent() {
+  STDIN="y\n" clone "$SITES/deep/er/new"
+  cloned_to "$SITES/deep/er/new"
+  eq "branch" "$(branch_of "$SITES/deep/er/new")" new
+}
+
+test_mode_tilde_path() {
+  # shellcheck disable=SC2088 # a literal ~, which wp-clone expands itself
+  STDIN="y\n" clone "~/new"
+  cloned_to "$HOME/new"
+}
+
+test_mode_relative_path() {
+  STDIN="y\n" clone ../new
+  cloned_to "$SITES/new"
+}
+
+test_mode_two_arg_name_goes_next_to_source() {
+  outside_project
+  STDIN="y\n" clone src new
+  cloned_to "$SITES/new"
+}
+
+test_mode_two_arg_path() {
+  outside_project
+  STDIN="y\n" clone src "$HOME/new"
+  cloned_to "$HOME/new"
+}
+
+test_mode_interactive_same_parent() {
+  STDIN="new\n1\ny\n" clone
+  cloned_to "$SITES/new"
+}
+
+test_mode_interactive_custom_parent() {
+  STDIN="new\n2\n~/custom\ny\n" clone
+  cloned_to "$HOME/custom/new"
+}
+
+test_mode_interactive_quit_at_each_prompt() {
+  local input
+  for input in "q\n" "new\nq\n" "new\n2\nq\n"; do
+    STDIN="$input" clone
+    rc 0
+    says "Aborted."
+    nothing_done
+  done
+}
+
+test_mode_decline_confirmation() {
+  STDIN="n\n" clone new
+  rc 0
+  says "Aborted."
+  nothing_done
+}
+
+test_mode_retry_after_name_taken() {
+  STDIN="new\ny\n" clone taken
+  says "A DDEV project named 'taken' already exists"
+  cloned_to "$SITES/new"
+}
+
+test_mode_retry_keeps_the_chosen_parent() {
+  STDIN="taken\n2\n~/custom\nnew\ny\n" clone
+  cloned_to "$HOME/custom/new"
+}
+
+test_mode_retry_quit_at_second_prompt() {
+  STDIN="taken\nq\n" clone taken
+  rc 0
+  says "Aborted."
+  nothing_done
+}
+
+# --------------------------------------------------------
+# Options
+# --------------------------------------------------------
+
+test_option_help() {
+  local flag
+  for flag in --help -h; do
+    outside_project
+    clone "$flag"
+    rc 0
+    says "Usage:"
+    says "--branch <name>"
+    eq "ddev calls" "$(cat "$STUB_DIR/calls.log")" ""
+  done
+}
+
+test_option_unknown() {
+  clone --bogus new
+  refused "Unknown option: --bogus"
+}
+
+test_option_branch_needs_a_value() {
+  clone new --branch
+  refused "--branch requires a branch name"
+  clone --branch= new
+  refused "--branch requires a branch name"
+  clone --branch -y new
+  refused "--branch requires a branch name"
+}
+
+test_option_after_positionals() {
+  outside_project
+  clone src new --branch "$FEATURE" -y
+  cloned_to "$SITES/new"
+  eq "branch" "$(branch_of "$SITES/new")" "$FEATURE"
+}
+
+test_option_between_positionals() {
+  outside_project
+  clone src --yes new
+  cloned_to "$SITES/new"
+}
+
+test_option_branch_equals_form() {
+  clone -y "--branch=$FEATURE" new
+  cloned_to "$SITES/new"
+  eq "branch" "$(branch_of "$SITES/new")" "$FEATURE"
+}
+
+test_option_double_dash_ends_options() {
+  clone -y -- new
+  cloned_to "$SITES/new"
+  clone -y -- --bogus extra more
+  rc 1
+  says "Too many arguments"
+}
+
+test_option_too_many_arguments() {
+  clone a b c
+  refused "Too many arguments"
+}
+
+# --------------------------------------------------------
+# Refusals: stop before exporting or creating anything
+# --------------------------------------------------------
+
+test_refuse_destination_exists() {
+  mkdir "$SITES/there"
+  BEFORE="$(site_dirs)"
+  clone -y there
+  refused "Destination path already exists: $SITES/there"
+  outside_project
+  clone src there
+  refused "Destination path already exists: $SITES/there"
+}
+
+test_refuse_name_taken() {
+  clone -y taken
+  refused "A DDEV project named 'taken' already exists"
+  outside_project
+  clone src taken
+  refused "A DDEV project named 'taken' already exists"
+}
+
+test_refuse_same_name_as_source() {
+  clone -y "$HOME/src"
+  refused "matches current DDEV project name"
+  outside_project
+  clone src "$HOME/src"
+  refused "matches source DDEV project name"
+}
+
+test_refuse_unknown_source() {
+  outside_project
+  clone nosuch new
+  refused "DDEV project 'nosuch' not found"
+}
+
+test_refuse_not_wordpress() {
+  echo "type: drupal" > "$SRC/.ddev/config.yaml"
+  clone -y new
+  refused "is not WordPress (type: drupal)"
+}
+
+test_refuse_outside_a_project() {
+  outside_project
+  clone new
+  refused "must be run from within a DDEV project"
+}
+
+test_refuse_modified_source() {
+  echo "edit" >> "$SRC/wp-content/tracked.php"
+  clone -y new
+  refused "uncommitted changes"
+  says "wp-content/tracked.php"
+}
+
+test_refuse_untracked_file_in_source() {
+  echo "new" > "$SRC/wp-content/untracked.php"
+  clone -y new
+  refused "uncommitted changes"
+  says "wp-content/untracked.php"
+}
+
+# --------------------------------------------------------
+# Sources that must be allowed
+# --------------------------------------------------------
+
+test_allow_leftover_ddev_temp_in_source() {
+  # Even in a project that doesn't gitignore ddev-temp/
+  sed -i.bak '/ddev-temp/d' "$SRC/.gitignore" && rm "$SRC/.gitignore.bak"
+  git -C "$SRC" commit -qam "Stop ignoring ddev-temp"
+  mkdir "$SRC/ddev-temp"
+  echo "leftover" > "$SRC/ddev-temp/other.txt"
+  clone -y new
+  cloned_to "$SITES/new"
+}
+
+test_allow_source_without_git() {
+  rm -rf -- "$SRC/.git"
+  clone -y new
+  cloned_to "$SITES/new"
+  missing "$SITES/new/.git"
+}
+
+# --------------------------------------------------------
 # Run
 # --------------------------------------------------------
 

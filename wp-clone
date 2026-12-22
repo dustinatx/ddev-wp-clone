@@ -173,13 +173,33 @@ canonicalize_path() {
 # --------------------------------------------------------
 
 DUMP_DIR=""
+DEST_CREATED=false
+DEST_START_ATTEMPTED=false
+CLONE_FINISHED=false
 
 # Runs however the script ends: success, failure or Ctrl-C. It can't use $? to
-# tell which, because that is 0 here after Ctrl-C.
+# tell which, because that is 0 here after Ctrl-C. The dump goes first, in case
+# there is no terminal left to print to.
 cleanup() {
   if [ -n "$DUMP_DIR" ]; then
     rm -rf -- "$DUMP_DIR" || echo "Warning: Couldn't remove the database dump in $DUMP_DIR" >&2
   fi
+  if [ "$DEST_CREATED" = true ] && [ "$CLONE_FINISHED" = false ]; then
+    show_start_over_help >&2 || true
+  fi
+}
+
+# Deletes the DDEV project by name, not from inside the clone: if the source's
+# config.yaml has a "name:" line, the clone's copy names the source project.
+show_start_over_help() {
+  echo ""
+  echo "The clone did not finish. To start over, first remove what it left behind."
+  if [ "$DEST_START_ATTEMPTED" = true ]; then
+    echo "The DDEV project and its database (an error that it doesn't exist is fine):"
+    printf '  ddev delete -Oy %q\n' "$DEST_NAME"
+  fi
+  echo "The files:"
+  printf '  rm -rf -- %q\n' "$(canonicalize_path "$DEST_PATH")"
 }
 trap cleanup EXIT
 
@@ -662,7 +682,10 @@ fi
 # --------------------------------------------------------
 
 echo "==> Copying files to '$DEST_PATH'..."
-mkdir -p "$DEST_PATH"
+# Not mkdir -p: if something else created it since the check above, stop rather
+# than mix two copies.
+mkdir "$DEST_PATH"
+DEST_CREATED=true
 cp -a "$SRC_DIR"/. "$DEST_PATH"/
 
 # --------------------------------------------------------
@@ -730,6 +753,7 @@ rm -f "$DEST_PATH/wp-config-ddev.php"
 # --------------------------------------------------------
 
 echo "==> Starting new DDEV project '$DEST_NAME'..."
+DEST_START_ATTEMPTED=true
 (
   cd "$DEST_PATH"
   ddev start
@@ -747,6 +771,7 @@ echo "==> Starting new DDEV project '$DEST_NAME'..."
   ddev wp search-replace "$OLD_URL_HTTP" "$NEW_URL_HTTP" \
     --all-tables --precise --skip-columns=guid
 )
+CLONE_FINISHED=true
 
 # --------------------------------------------------------
 # Success!

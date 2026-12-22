@@ -5,6 +5,8 @@
 # STUB_FAIL  fail any call whose arguments start with this text (exit code 42)
 # STUB_SIGNAL  with STUB_FAIL: instead of failing, send this signal to the whole
 #            process group, like Ctrl-C (INT) or a closed terminal does
+# STUB_EXPORT_CREATES  folder to create during export-db, as if another
+#            program made it at that moment
 #
 # Unknown calls exit 97: when wp-clone starts using another ddev command,
 # add it here on purpose.
@@ -36,7 +38,12 @@ case "$*" in
   "wp core is-installed")     need_project ;;
   "wp search-replace "*)      need_project ;;
   # The dump's content names the project it came from; import records what it got.
-  "export-db --file="*)       need_project; echo "dump of $PWD" > "${2#--file=}" ;;
+  "export-db --file="*)       need_project
+                              if [ -n "${STUB_EXPORT_CREATES:-}" ]; then
+                                mkdir "$STUB_EXPORT_CREATES"
+                                echo "not ours" > "$STUB_EXPORT_CREATES/theirs.txt"
+                              fi
+                              echo "dump of $PWD" > "${2#--file=}" ;;
   "import-db --file="*)       need_project; cat "${2#--file=}" > "$STUB_DIR/imported" ;;
   *)                          echo "stub ddev: unexpected call '$*'" >&2; exit 97 ;;
 esac

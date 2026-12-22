@@ -121,7 +121,7 @@ Run both before committing a change to `wp-clone`. `~/.ddev/commands/host/wp-clo
 - The tests use a fake `ddev` (`tests/stub/ddev`) and real git repos in a temp folder. They never touch real DDEV projects or Docker, and refuse to run if `ddev` isn't the fake one.
 - If `wp-clone` starts using another `ddev` command, add it to the fake one. Unknown commands fail on purpose.
 - The fake can't show how the real DDEV reacts. After changing the export, copy, start or import steps, also make one real clone.
-- A failed run still leaves the half-made clone behind. That's a known problem, and isn't tested yet.
+- Every failure test also checks that no dump is left, the source is unchanged, and the right clean-up commands are printed.
 
 ## Error Handling
 
@@ -135,5 +135,7 @@ The script validates:
 - New project name differs from source project name
 - New project name is globally unique across all DDEV projects (via `ddev list`)
 - Database dump was successfully created
+
+If it fails or is interrupted after the destination folder is created, `cleanup` prints the commands that remove the unfinished clone. It doesn't delete the clone itself, since that can be a multi-GB copy worth inspecting. The printed `ddev delete` uses the project name on purpose: run from inside the clone, it would act on the *source* project if the copied config has a `name:` line.
 
 The script uses `set -euo pipefail` for strict error handling.

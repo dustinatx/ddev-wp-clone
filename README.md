@@ -102,6 +102,7 @@ The script also:
 - Source project is automatically started if not running
 - The database dump goes in `/tmp`, or in `$TMPDIR` if that's set. If `/tmp` is too small for it, set `TMPDIR` to a folder with more room
 - Confirmation prompt shown before cloning proceeds
+- If a clone fails or is interrupted after copying starts, the unfinished clone is left in place, and the script prints the commands that remove it so you can start over
 - Interactive retry loop if destination exists or name conflicts with existing projects
 - Two-argument mode ignores the current working directory and fails fast on invalid source/destination
 - If the destination is a git repo, it's switched to a new branch (named after the destination project) right after copying, so you never end up committing or pushing to the branch the source had checked out (e.g. `main`) by accident. The `origin` remote is untouched — push the new branch normally when you're ready.

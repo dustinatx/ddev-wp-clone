@@ -148,8 +148,27 @@ no_dump_left() {
   eq "dumps left" "$(find "$T" -name '*.sql*' -o -name ddev-temp -o -path "$TMPDIR/*")" ""
 }
 
+# start_over_help <none|files|project>: which clean-up commands were printed
+# for the clone $2
+start_over_help() {
+  if [ "$1" = none ]; then
+    not_says "To start over"
+    not_says "rm -rf"
+    not_says "ddev delete"
+    return
+  fi
+  says "To start over"
+  says "  rm -rf -- $2"
+  if [ "$1" = project ]; then
+    says "  ddev delete -Oy $(basename "$2")"
+  else
+    not_says "ddev delete"
+  fi
+}
+
 cloned_to() {
   rc 0
+  start_over_help none
   says "Clone Complete"
   exists "$1/wp-content/tracked.php"
   eq "imports into $1" "$(calls "$1|import-db")" 1
@@ -163,6 +182,7 @@ refused() {
 }
 
 nothing_done() {
+  start_over_help none
   eq "export-db calls" "$(calls "|export-db")" 0
   eq "files under sites/ and home/" "$(site_dirs)" "$BEFORE"
 }
@@ -543,11 +563,12 @@ test_source_started_only_when_not_running() {
 }
 
 test_failure_is_reported() {
-  local step expected before
+  local step expected before name
   before="$(source_state)"
   for step in "wp core is-installed" start export-db import-db "wp search-replace https" "wp search-replace http:"; do
     export STUB_FAIL="$step"
-    clone -y "new-$(calls "|list")"
+    name="new-$(calls "|list")"
+    clone -y "$name"
     # The fake ddev's own exit code, except where wp-clone reports the error itself
     expected=42
     [ "$step" != "wp core is-installed" ] || expected=1
@@ -556,21 +577,79 @@ test_failure_is_reported() {
     eq "ddev call after the failed '$step'" "$(tail -1 "$STUB_DIR/calls.log" | cut -d'|' -f2 | grep -cF -- "$step")" 1
     no_dump_left
     eq "source state after '$step' fails" "$(source_state)" "$before"
+    case "$step" in
+      "wp core is-installed"|export-db) start_over_help none ;;
+      *)                                start_over_help project "$SITES/$name" ;;
+    esac
   done
 }
 
-test_interrupt_removes_the_dump() {
-  local step before
+test_failure_copying() {
+  if [ "$(id -u)" -eq 0 ]; then
+    echo "skipped: root can read every file"
+    return
+  fi
+  chmod 000 "$SRC/wp-content/uploads/photo.jpg"
+  clone -y new
+  rc 1
+  eq "starts of the clone" "$(calls "$SITES/new|start")" 0
+  no_dump_left
+  start_over_help files "$SITES/new"
+}
+
+test_failure_destination_appears_meanwhile() {
+  export STUB_EXPORT_CREATES="$SITES/new"
+  clone -y new
+  rc 1
+  eq "files in the other folder" "$(ls -A "$SITES/new")" "theirs.txt"
+  no_dump_left
+  start_over_help none
+}
+
+test_failure_help_quotes_the_path() {
+  STUB_FAIL=start clone -y "$SITES/my sites/new"
+  start_over_help project "$SITES/my\\ sites/new"
+}
+
+test_failure_help_shows_an_absolute_path() {
+  STUB_FAIL=start clone -y ../deep/er/new
+  start_over_help project "$SITES/deep/er/new"
+}
+
+test_failure_then_start_over() {
+  STUB_FAIL=import-db clone -y new
+  clone -y new
+  rc 1
+  says "Destination path already exists"
+
+  STUB_FAIL=import-db clone -y other
+  local command
+  command="$(grep '^  rm -rf' "$T/out")"
+  eq "command" "$command" "  rm -rf -- $SITES/other"
+  bash -c "$command"
+  missing "$SITES/other"
+  : > "$STUB_DIR/calls.log"
+  clone -y other
+  cloned_to "$SITES/other"
+}
+
+test_interrupt_cleans_up() {
+  local step before sig name
   before="$(source_state)"
   for step in export-db start import-db "wp search-replace https"; do
     export STUB_FAIL="$step"
-    STUB_SIGNAL=INT clone_in_own_group -y "int-$(calls "|list")"
-    rc 130
-    no_dump_left
-    STUB_SIGNAL=TERM clone_in_own_group -y "term-$(calls "|list")"
-    rc 143
-    no_dump_left
-    eq "source state after interrupting '$step'" "$(source_state)" "$before"
+    for sig in INT TERM; do
+      name="new-$(calls "|list")"
+      STUB_SIGNAL="$sig" clone_in_own_group -y "$name"
+      if [ "$sig" = INT ]; then rc 130; else rc 143; fi
+      no_dump_left
+      eq "source state after $sig during '$step'" "$(source_state)" "$before"
+      if [ "$step" = export-db ]; then
+        start_over_help none
+      else
+        start_over_help project "$SITES/$name"
+      fi
+    done
   done
 }
 

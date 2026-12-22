@@ -99,6 +99,17 @@ clone() {
   OUT="$(cat "$T/out")"
 }
 
+# Like clone, but in its own process group, so that STUB_SIGNAL hits wp-clone
+# and not the tests
+clone_in_own_group() {
+  RC=0
+  set -m
+  (cd "$CWD" && env ${PROJECT_ENV[@]+"${PROJECT_ENV[@]}"} "$WP_CLONE" "$@") < /dev/null > "$T/out" 2>&1 &
+  wait $! || RC=$?
+  set +m
+  OUT="$(cat "$T/out")"
+}
+
 # --------------------------------------------------------
 # Assertions (each one exits the test on failure)
 # --------------------------------------------------------
@@ -131,6 +142,10 @@ source_state() {
   git -C "$SRC" for-each-ref refs/heads
   git -C "$SRC" status --porcelain --ignored
   (cd "$SRC" && find . -path ./.git -prune -o -type f -exec cksum {} + | sort -k3)
+}
+
+no_dump_left() {
+  eq "dumps left" "$(find "$T" -name '*.sql*' -o -name ddev-temp -o -path "$TMPDIR/*")" ""
 }
 
 cloned_to() {
@@ -191,7 +206,25 @@ test_clone_destination_contents() {
 test_clone_leaves_no_dump() {
   STDIN="y\n" clone new
   cloned_to "$SITES/new"
-  eq "dumps left" "$(find "$T" -name '*.sql*' -o -name ddev-temp)" ""
+  no_dump_left
+}
+
+test_clone_keeps_the_dump_out_of_both_projects() {
+  STDIN="y\n" clone new
+  cloned_to "$SITES/new"
+  eq "exports to the temp folder" "$(calls "|export-db --file=$TMPDIR/")" 1
+  eq "imports from the temp folder" "$(calls "|import-db --file=$TMPDIR/")" 1
+}
+
+test_clone_leaves_existing_ddev_temp_alone() {
+  # Could be another clone's dump, or something that isn't ours at all
+  mkdir "$SRC/ddev-temp"
+  echo "someone else's" > "$SRC/ddev-temp/other_clone_db.sql.gz"
+  local before
+  before="$(source_state)"
+  STDIN="y\n" clone new
+  cloned_to "$SITES/new"
+  eq "source state" "$(source_state)" "$before"
 }
 
 test_clone_leaves_source_unchanged() {
@@ -509,10 +542,9 @@ test_source_started_only_when_not_running() {
   done
 }
 
-# What a failed run leaves behind is not checked: today it leaves the dump and
-# the half-made clone, which is a known problem (assessment #1), not a promise.
 test_failure_is_reported() {
-  local step expected
+  local step expected before
+  before="$(source_state)"
   for step in "wp core is-installed" start export-db import-db "wp search-replace https" "wp search-replace http:"; do
     export STUB_FAIL="$step"
     clone -y "new-$(calls "|list")"
@@ -522,8 +554,23 @@ test_failure_is_reported() {
     eq "exit code when '$step' fails" "$RC" "$expected"
     not_says "Clone Complete"
     eq "ddev call after the failed '$step'" "$(tail -1 "$STUB_DIR/calls.log" | cut -d'|' -f2 | grep -cF -- "$step")" 1
-    # Clear what the failed run left, so the next one starts clean
-    rm -rf -- "$SRC/ddev-temp"
+    no_dump_left
+    eq "source state after '$step' fails" "$(source_state)" "$before"
+  done
+}
+
+test_interrupt_removes_the_dump() {
+  local step before
+  before="$(source_state)"
+  for step in export-db start import-db "wp search-replace https"; do
+    export STUB_FAIL="$step"
+    STUB_SIGNAL=INT clone_in_own_group -y "int-$(calls "|list")"
+    rc 130
+    no_dump_left
+    STUB_SIGNAL=TERM clone_in_own_group -y "term-$(calls "|list")"
+    rc 143
+    no_dump_left
+    eq "source state after interrupting '$step'" "$(source_state)" "$before"
   done
 }
 

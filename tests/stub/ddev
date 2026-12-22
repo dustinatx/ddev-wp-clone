@@ -3,6 +3,8 @@
 #
 # STUB_DIR   where list.json, calls.log and imported live (set per test)
 # STUB_FAIL  fail any call whose arguments start with this text (exit code 42)
+# STUB_SIGNAL  with STUB_FAIL: instead of failing, send this signal to the whole
+#            process group, like Ctrl-C (INT) or a closed terminal does
 #
 # Unknown calls exit 97: when wp-clone starts using another ddev command,
 # add it here on purpose.
@@ -16,6 +18,10 @@ fi
 echo "$PWD|$*" >> "$STUB_DIR/calls.log"
 
 if [ -n "${STUB_FAIL:-}" ] && [[ "$*" == "$STUB_FAIL"* ]]; then
+  if [ -n "${STUB_SIGNAL:-}" ]; then
+    kill -s "$STUB_SIGNAL" 0
+    sleep 1
+  fi
   echo "stub ddev: forced failure of '$*'" >&2
   exit 42
 fi

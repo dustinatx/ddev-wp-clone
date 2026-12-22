@@ -169,6 +169,21 @@ canonicalize_path() {
 }
 
 # --------------------------------------------------------
+# Clean Up on Exit
+# --------------------------------------------------------
+
+DUMP_DIR=""
+
+# Runs however the script ends: success, failure or Ctrl-C. It can't use $? to
+# tell which, because that is 0 here after Ctrl-C.
+cleanup() {
+  if [ -n "$DUMP_DIR" ]; then
+    rm -rf -- "$DUMP_DIR" || echo "Warning: Couldn't remove the database dump in $DUMP_DIR" >&2
+  fi
+}
+trap cleanup EXIT
+
+# --------------------------------------------------------
 # Determine Mode and Load DDEV Projects
 # --------------------------------------------------------
 
@@ -262,7 +277,7 @@ fi
 # Uncommitted or untracked files would be copied into the clone and also stay
 # in the source, leaving the same work in two places. Gitignored files (core,
 # third-party plugins, uploads) don't count. ddev-temp/ is excluded because
-# this script creates and deletes it itself.
+# earlier versions of this script could leave it behind.
 if git -C "$SRC_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   SRC_GIT_STATUS=$(git -C "$SRC_DIR" status --porcelain -- . ':(exclude)ddev-temp')
   if [ -n "$SRC_GIT_STATUS" ]; then
@@ -622,23 +637,23 @@ if ! (cd "$SRC_DIR" && ddev wp core is-installed >/dev/null 2>&1); then
 fi
 
 # --------------------------------------------------------
-# Export Database to ddev-temp
+# Export Database
 # --------------------------------------------------------
 
-SRC_TEMP_DIR="$SRC_DIR/ddev-temp"
-DUMP_FILENAME="${DEST_NAME}_clone_db.sql.gz"
-SRC_DUMP_PATH="$SRC_TEMP_DIR/$DUMP_FILENAME"
+# Kept outside both projects, so the dump is never in a web root or copied into
+# the clone. mktemp makes the directory private; DDEV makes the dump itself
+# world-readable.
+DUMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/wp-clone.XXXXXXXX")
+DUMP_PATH="$DUMP_DIR/db.sql.gz"
 
 echo "==> Exporting database from '$SRC_PROJECT'..."
-mkdir -p "$SRC_TEMP_DIR"
-
 (
   cd "$SRC_DIR"
-  ddev export-db --file="ddev-temp/$DUMP_FILENAME"
+  ddev export-db --file="$DUMP_PATH"
 )
 
-if [ ! -f "$SRC_DUMP_PATH" ]; then
-  echo "Error: Database dump not found at $SRC_DUMP_PATH" >&2
+if [ ! -f "$DUMP_PATH" ]; then
+  echo "Error: Database dump not found at $DUMP_PATH" >&2
   exit 1
 fi
 
@@ -711,19 +726,6 @@ rm -rf "$DEST_PATH/.ddev/traefik"
 rm -f "$DEST_PATH/wp-config-ddev.php"
 
 # --------------------------------------------------------
-# Verify ddev-temp exists in destination
-# --------------------------------------------------------
-
-DEST_TEMP_DIR="$DEST_PATH/ddev-temp"
-DEST_DUMP_PATH="$DEST_TEMP_DIR/$DUMP_FILENAME"
-
-if [ ! -f "$DEST_DUMP_PATH" ]; then
-  echo "==> DB dump not found in destination, copying from source..."
-  mkdir -p "$DEST_TEMP_DIR"
-  cp "$SRC_DUMP_PATH" "$DEST_TEMP_DIR/"
-fi
-
-# --------------------------------------------------------
 # Start New Project and Import Database
 # --------------------------------------------------------
 
@@ -733,7 +735,7 @@ echo "==> Starting new DDEV project '$DEST_NAME'..."
   ddev start
 
   echo "==> Importing database into '$DEST_NAME'..."
-  ddev import-db --file="ddev-temp/$DUMP_FILENAME"
+  ddev import-db --file="$DUMP_PATH"
 
   echo "==> Running wp search-replace (HTTPS)..."
   echo "    $OLD_URL_HTTPS  →  $NEW_URL_HTTPS"
@@ -745,13 +747,6 @@ echo "==> Starting new DDEV project '$DEST_NAME'..."
   ddev wp search-replace "$OLD_URL_HTTP" "$NEW_URL_HTTP" \
     --all-tables --precise --skip-columns=guid
 )
-
-# --------------------------------------------------------
-# Clean Up ddev-temp Directories
-# --------------------------------------------------------
-
-echo "==> Cleaning up temporary files..."
-rm -rf "$SRC_TEMP_DIR" "$DEST_TEMP_DIR"
 
 # --------------------------------------------------------
 # Success!

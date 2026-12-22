@@ -12,13 +12,13 @@ This repository contains a DDEV global custom command for cloning WordPress proj
 
 The script performs these operations:
 1. Validates source and destination, and refuses a source whose git working tree has uncommitted or untracked changes
-2. Exports database from source project to `ddev-temp/` directory
+2. Exports database from source project to a private temp folder outside both projects
 3. Copies all files (including `.ddev` config) to destination
 4. Switches the destination to a new git branch (named after the destination project), if it's a git repo. With `--branch <name>`, checks out that existing branch from `origin` instead
 5. Verifies destination's `config.yaml` and warns if it still has a leftover `name:` line
 6. Starts the new DDEV project and imports the database
 7. Runs `wp search-replace` to update URLs (both HTTP and HTTPS)
-8. Cleans up temporary database dumps in both source and destination
+8. Deletes the database dump (also on failure or Ctrl-C)
 
 ## Installation
 
@@ -86,10 +86,10 @@ Uses the named source DDEV project regardless of current directory.
 - The `origin` remote is left untouched, so pushing the new branch back to the real repo (e.g. `git push -u origin $DEST_NAME` to open a PR) still works
 
 **Database Handling**:
-- Uses `ddev-temp/` directory for database dumps (auto-imported by DDEV on `ddev start`)
-- Dump filename format: `${NEW_NAME}_clone_db.sql.gz`
-- Database export: `ddev export-db --file="ddev-temp/$DUMP_FILENAME"`
-- Database import: `ddev import-db --file="ddev-temp/$DUMP_FILENAME"`
+- The dump goes in `$DUMP_DIR`, made with `mktemp -d` in `${TMPDIR:-/tmp}`. Never put it inside a project: the docroot is often the project root, so it would be web-reachable, and `cp -a` would copy it into the clone
+- Database export: `ddev export-db --file="$DUMP_PATH"`
+- Database import: `ddev import-db --file="$DUMP_PATH"`
+- `cleanup`, run by `trap ... EXIT`, removes `$DUMP_DIR` however the script ends. Don't use `$?` in it to detect failure: after Ctrl-C it is 0
 
 **URL Replacement**:
 - Searches and replaces both HTTPS and HTTP URLs
@@ -121,7 +121,7 @@ Run both before committing a change to `wp-clone`. `~/.ddev/commands/host/wp-clo
 - The tests use a fake `ddev` (`tests/stub/ddev`) and real git repos in a temp folder. They never touch real DDEV projects or Docker, and refuse to run if `ddev` isn't the fake one.
 - If `wp-clone` starts using another `ddev` command, add it to the fake one. Unknown commands fail on purpose.
 - The fake can't show how the real DDEV reacts. After changing the export, copy, start or import steps, also make one real clone.
-- What a failed run leaves behind isn't tested yet, because today's behavior (a leftover dump and half-made clone) is a known problem.
+- A failed run still leaves the half-made clone behind. That's a known problem, and isn't tested yet.
 
 ## Error Handling
 

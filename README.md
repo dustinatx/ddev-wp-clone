@@ -80,7 +80,7 @@ The script also:
 ## How It Works
 
 1. Refuses to start if the source's git working tree has uncommitted or untracked changes (see Notes)
-2. Exports database from source project to `ddev-temp/` directory
+2. Exports database from source project to a private temporary folder, outside both projects
 3. Copies all files (including `.git`) to destination
 4. Switches the destination to a new git branch, if it's a git repo, so nothing lands on the source's branch by accident. With `--branch`, checks out that branch from `origin` instead
 5. Verifies destination's `.ddev/config.yaml` (warns if it still has a leftover `name:` line — see Notes)
@@ -88,11 +88,11 @@ The script also:
 7. Runs `wp search-replace` to update URLs:
    - `https://old-project.ddev.site` → `https://new-project.ddev.site`
    - `http://old-project.ddev.site` → `http://new-project.ddev.site`
-8. Cleans up temporary database dumps
+8. Deletes the database dump. This also happens if the clone fails or you press Ctrl-C
 
 ## Notes
 
-- **The source must have no uncommitted changes.** If the source is a git repo and `git status` shows modified or untracked files, the script stops before doing anything. Those files would be copied into the clone and also stay in the source, leaving the same work in two places. Gitignored files don't count (on a site whose `.gitignore` ignores everything not allowlisted, a stray file at the root is ignored and won't block a clone). `ddev-temp/` is excluded because the script manages it.
+- **The source must have no uncommitted changes.** If the source is a git repo and `git status` shows modified or untracked files, the script stops before doing anything. Those files would be copied into the clone and also stay in the source, leaving the same work in two places. Gitignored files don't count (on a site whose `.gitignore` ignores everything not allowlisted, a stray file at the root is ignored and won't block a clone). `ddev-temp/` is excluded because earlier versions of the script could leave it behind.
 
 - Destination must not already exist (prevents accidental overwrites)
 - New project name must differ from source (prevents DDEV conflicts)
@@ -100,6 +100,7 @@ The script also:
 - **Source projects' `.ddev/config.yaml` should omit the `name:` field.** DDEV then derives the project name from the directory name — which this script always matches to the destination path — so `config.yaml` is copied byte-for-byte and never shows up as a git diff after cloning. If a source project still has an explicit `name:` line, the script warns (doesn't rewrite) since the copied name would collide with the source project.
 - GUID columns are skipped during search-replace (WordPress best practice)
 - Source project is automatically started if not running
+- The database dump goes in `/tmp`, or in `$TMPDIR` if that's set. If `/tmp` is too small for it, set `TMPDIR` to a folder with more room
 - Confirmation prompt shown before cloning proceeds
 - Interactive retry loop if destination exists or name conflicts with existing projects
 - Two-argument mode ignores the current working directory and fails fast on invalid source/destination

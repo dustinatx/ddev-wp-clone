@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Fake `ddev` for tests/run.sh. Never calls the real one.
+#
+# STUB_DIR   where list.json, calls.log and imported live (set per test)
+# STUB_FAIL  fail any call whose arguments start with this text
+#
+# Unknown calls exit 97: when wp-clone starts using another ddev command,
+# add it here on purpose.
+set -euo pipefail
+
+if [ "${1:-}" = "--is-wp-clone-stub" ]; then
+  echo "wp-clone-test-stub"
+  exit 0
+fi
+
+echo "$PWD|$*" >> "$STUB_DIR/calls.log"
+
+if [ -n "${STUB_FAIL:-}" ] && [[ "$*" == "$STUB_FAIL"* ]]; then
+  echo "stub ddev: forced failure of '$*'" >&2
+  exit 1
+fi
+
+need_project() {
+  [ -f .ddev/config.yaml ] || { echo "stub ddev: no project in $PWD" >&2; exit 96; }
+}
+
+case "$*" in
+  "list --json-output")       cat "$STUB_DIR/list.json" ;;
+  "start")                    need_project ;;
+  "wp core is-installed")     need_project ;;
+  "wp search-replace "*)      need_project ;;
+  # The dump's content names the project it came from; import records what it got.
+  "export-db --file="*)       need_project; echo "dump of $PWD" > "${2#--file=}" ;;
+  "import-db --file="*)       need_project; cat "${2#--file=}" > "$STUB_DIR/imported" ;;
+  *)                          echo "stub ddev: unexpected call '$*'" >&2; exit 97 ;;
+esac

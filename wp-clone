@@ -263,9 +263,7 @@ fi
 # in the source, leaving the same work in two places. Gitignored files (core,
 # third-party plugins, uploads) don't count. ddev-temp/ is excluded because
 # this script creates and deletes it itself.
-SRC_IS_GIT=false
 if git -C "$SRC_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  SRC_IS_GIT=true
   SRC_GIT_STATUS=$(git -C "$SRC_DIR" status --porcelain -- . ':(exclude)ddev-temp')
   if [ -n "$SRC_GIT_STATUS" ]; then
     echo "Error: Source project has uncommitted changes:" >&2
